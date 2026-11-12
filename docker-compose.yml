@@ -5,29 +5,38 @@ services:
     restart: always
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: secretpassword
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
       POSTGRES_DB: monitor
-    ports:
-      "5432:5432"
     volumes:
-      -postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d monitor"]
       interval: 5s
       timeout: 5s
       retries: 5
-    
-    api:
-      build: .
-      container_name: uptime_monitor
-      restart: always
-      ports:
-        -"8080:8080"
-      environment:
-        PORT: "8080"
-        DATABASE_URL: "postgres://postgres:secretpassword@postgres:5432/shortener?sslmode=disable"
-      depends_on:
-        postgres:
-          condition: service_healthy
+
+  api:
+    build: .
+    container_name: uptime_monitor
+    restart: always
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PORT: "8080"
+      DATABASE_URL: "${DATABASE_URL:?Set DATABASE_URL with URL-encoded credentials}"
+      ADMIN_USER: "${ADMIN_USER:?Set ADMIN_USER}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD (minimum 16 bytes)}"
+      CHECK_INTERVAL_SECONDS: "30"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   postgres-data:

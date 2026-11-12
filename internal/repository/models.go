@@ -26,3 +26,12 @@ type CheckLog struct {
 	ErrorMessage   *string   `json:"error_message"`
 	CheckedAt      time.Time `json:"checked_at"`
 }
+
+type WebsiteStats struct {
+	WebsiteID       int     `json:"website_id"`
+	TotalChecks     int     `json:"total_checks"`
+	SuccessfulChecks int    `json:"successful_checks"`
+	UptimePercentage float64 `json:"uptime_percentage"`
+	AvgResponseMS   float64 `json:"avg_response_ms"`
+}
+

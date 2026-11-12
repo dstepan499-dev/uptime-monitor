@@ -30,18 +30,93 @@ func New(connString string) (*Repository, error) {
 	return &Repository{db: db}, nil
 }
 
+func (r *Repository) InitSchema(ctx context.Context) error {
+	schema := `
+	CREATE TABLE IF NOT EXISTS websites (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		url VARCHAR(255) NOT NULL,
+		interval_seconds INTEGER DEFAULT 60,
+		timeout_seconds INTEGER DEFAULT 5,
+		is_active BOOLEAN DEFAULT TRUE,
+		last_status_code INTEGER,
+		last_checked_at TIMESTAMPTZ,
+		ssl_expires_at TIMESTAMPTZ,
+		created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS check_logs (
+		id SERIAL PRIMARY KEY,
+		website_id INTEGER NOT NULL REFERENCES websites(id) ON DELETE CASCADE,
+		status_code INTEGER,
+		response_time_ms INTEGER,
+		is_successful BOOLEAN NOT NULL,
+		error_message TEXT,
+		checked_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_check_logs_website_id_checked_at ON check_logs(website_id, checked_at DESC);
+	`
+	_, err := r.db.ExecContext(ctx, schema)
+	if err != nil {
+		return fmt.Errorf("failed to initialize schema: %w", err)
+	}
+	return nil
+}
+
 func (r *Repository) Close() error {
 	return r.db.Close()
 }
 
 func (r *Repository) CreateWebsite(ctx context.Context, website *Website) error {
-	query := `INSERT INTO websites (name, url, interval_seconds, timeout_seconds) VALUES ($1, $2, $3, $4) RETURNING id, created_at;`
-	err := r.db.QueryRowContext(ctx, query, website.Name, website.URL, website.IntervalSeconds, website.TimeoutSeconds).Scan(&website.ID, &website.CreatedAt)
+	if website.IntervalSeconds <= 0 {
+		website.IntervalSeconds = 60
+	}
+	if website.TimeoutSeconds <= 0 {
+		website.TimeoutSeconds = 5
+	}
+	website.IsActive = true
+
+	query := `INSERT INTO websites (name, url, interval_seconds, timeout_seconds, is_active) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at;`
+	err := r.db.QueryRowContext(ctx, query, website.Name, website.URL, website.IntervalSeconds, website.TimeoutSeconds, website.IsActive).Scan(&website.ID, &website.CreatedAt)
 	if err != nil {
-		return fmt.Errorf("failed to create url: %w", err)
+		return fmt.Errorf("failed to create website: %w", err)
 	}
 
 	return nil
+}
+
+func (r *Repository) GetAllWebsites(ctx context.Context) ([]Website, error) {
+	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites ORDER BY id ASC;`
+	rows, err := r.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query websites: %w", err)
+	}
+	defer rows.Close()
+
+	var websites []Website
+	for rows.Next() {
+		var w Website
+		if err := rows.Scan(&w.ID, &w.Name, &w.URL, &w.IntervalSeconds, &w.TimeoutSeconds, &w.IsActive, &w.LastStatusCode, &w.LastCheckedAt, &w.CreatedAt, &w.SSLExpiresAt); err != nil {
+			return nil, fmt.Errorf("failed to scan website: %w", err)
+		}
+		websites = append(websites, w)
+	}
+	return websites, nil
+}
+
+func (r *Repository) GetWebsiteByID(ctx context.Context, id int) (*Website, error) {
+	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE id = $1;`
+	var w Website
+	err := r.db.QueryRowContext(ctx, query, id).Scan(&w.ID, &w.Name, &w.URL, &w.IntervalSeconds, &w.TimeoutSeconds, &w.IsActive, &w.LastStatusCode, &w.LastCheckedAt, &w.CreatedAt, &w.SSLExpiresAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get website: %w", err)
+	}
+
+	return &w, nil
 }
 
 func (r *Repository) GetActiveWebsites(ctx context.Context) ([]Website, error) {
@@ -88,4 +163,78 @@ func (r *Repository) UpdateWebsiteStatus(ctx context.Context, websiteID int, sta
 	}
 
 	return nil
+}
+
+func (r *Repository) UpdateWebsite(ctx context.Context, w *Website) error {
+	query := `UPDATE websites SET name = $1, url = $2, interval_seconds = $3, timeout_seconds = $4, is_active = $5 WHERE id = $6;`
+	res, err := r.db.ExecContext(ctx, query, w.Name, w.URL, w.IntervalSeconds, w.TimeoutSeconds, w.IsActive, w.ID)
+	if err != nil {
+		return fmt.Errorf("failed to update website: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil || rows == 0 {
+		return fmt.Errorf("website not found or no changes made")
+	}
+	return nil
+}
+
+func (r *Repository) DeleteWebsite(ctx context.Context, id int) error {
+	query := `DELETE FROM websites WHERE id = $1;`
+	res, err := r.db.ExecContext(ctx, query, id)
+	if err != nil {
+		return fmt.Errorf("failed to delete website: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil || rows == 0 {
+		return fmt.Errorf("website not found")
+	}
+	return nil
+}
+
+func (r *Repository) GetCheckLogs(ctx context.Context, websiteID int, limit int) ([]CheckLog, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	query := `SELECT id, website_id, status_code, response_time_ms, is_successful, error_message, checked_at 
+	          FROM check_logs WHERE website_id = $1 ORDER BY checked_at DESC LIMIT $2;`
+	rows, err := r.db.QueryContext(ctx, query, websiteID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query check logs: %w", err)
+	}
+	defer rows.Close()
+
+	var logs []CheckLog
+	for rows.Next() {
+		var l CheckLog
+		if err := rows.Scan(&l.ID, &l.WebsiteID, &l.StatusCode, &l.ResponseTimeMS, &l.IsSuccessful, &l.ErrorMessage, &l.CheckedAt); err != nil {
+			return nil, fmt.Errorf("failed to scan check log: %w", err)
+		}
+		logs = append(logs, l)
+	}
+	return logs, nil
+}
+
+func (r *Repository) GetWebsiteStats(ctx context.Context, websiteID int) (*WebsiteStats, error) {
+	query := `
+	SELECT 
+		COUNT(*) as total_checks,
+		COUNT(CASE WHEN is_successful THEN TRUE END) as successful_checks,
+		COALESCE(AVG(response_time_ms), 0) as avg_response_ms
+	FROM check_logs 
+	WHERE website_id = $1;
+	`
+	var stats WebsiteStats
+	stats.WebsiteID = websiteID
+	err := r.db.QueryRowContext(ctx, query, websiteID).Scan(&stats.TotalChecks, &stats.SuccessfulChecks, &stats.AvgResponseMS)
+	if err != nil {
+		return nil, fmt.Errorf("failed to calculate stats: %w", err)
+	}
+
+	if stats.TotalChecks > 0 {
+		stats.UptimePercentage = (float64(stats.SuccessfulChecks) / float64(stats.TotalChecks)) * 100.0
+	} else {
+		stats.UptimePercentage = 100.0
+	}
+
+	return &stats, nil
 }
