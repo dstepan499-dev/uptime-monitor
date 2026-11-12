@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+*.exe
+*.dll
+bin
+postgres-data
+.vscode
+.idea

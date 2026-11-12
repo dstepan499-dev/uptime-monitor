@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Uptime Monitor Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen font-sans">
+    <div class="max-w-7xl mx-auto px-4 py-8">
+        <!-- Шапка -->
+        <div class="flex flex-col md:flex-row justify-between items-center mb-8 gap-4 border-b border-gray-800 pb-6">
+            <div>
+                <h1 class="text-3xl font-extrabold text-white flex items-center gap-3">
+                    <i class="fa-solid fa-server text-indigo-500"></i> Uptime Monitor
+                </h1>
+                <p class="text-gray-400 text-sm mt-1">Система автоматического мониторинга сервисов и SSL-сертификатов</p>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="fetchWebsites()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2">
+                    <i class="fa-solid fa-rotate"></i> Обновить
+                </button>
+                <button onclick="openModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 shadow-lg shadow-indigo-600/30">
+                    <i class="fa-solid fa-plus"></i> Добавить сайт
+                </button>
+            </div>
+        </div>
+
+        <!-- Карточки статистики -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
+                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Всего сайтов</div>
+                <div id="total-sites" class="text-3xl font-bold mt-2 text-white">0</div>
+            </div>
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
+                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Онлайн (UP)</div>
+                <div id="online-sites" class="text-3xl font-bold mt-2 text-emerald-400">0</div>
+            </div>
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
+                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Офлайн (DOWN)</div>
+                <div id="offline-sites" class="text-3xl font-bold mt-2 text-rose-400">0</div>
+            </div>
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
+                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Средний Uptime</div>
+                <div id="avg-uptime" class="text-3xl font-bold mt-2 text-indigo-400">100%</div>
+            </div>
+        </div>
+
+        <!-- Основная таблица сайтов -->
+        <div class="bg-gray-800/50 border border-gray-700/50 rounded-xl overflow-hidden shadow-xl">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-gray-800/80 text-gray-400 text-xs font-semibold uppercase tracking-wider border-b border-gray-700">
+                            <th class="py-4 px-6">Ресурс / URL</th>
+                            <th class="py-4 px-6">Статус</th>
+                            <th class="py-4 px-6">Uptime %</th>
+                            <th class="py-4 px-6">Отклик</th>
+                            <th class="py-4 px-6">SSL Сертификат</th>
+                            <th class="py-4 px-6 text-right">Действия</th>
+                        </tr>
+                    </thead>
+                    <tbody id="websites-tbody" class="divide-y divide-gray-700/50 text-sm">
+                        <tr>
+                            <td colspan="6" class="py-8 text-center text-gray-400">Загрузка данных...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Модальное окно добавления сайта -->
+    <div id="addModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+            <div class="flex justify-between items-center mb-6">
+                <h3 class="text-xl font-bold text-white">Добавить новый сайт</h3>
+                <button onclick="closeModal()" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
+            </div>
+            <form id="addSiteForm" onsubmit="submitNewSite(event)">
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-400 uppercase mb-1">Название</label>
+                        <input type="text" id="siteName" required placeholder="My Service" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-400 uppercase mb-1">URL адрес</label>
+                        <input type="url" id="siteUrl" required placeholder="https://example.com" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-400 uppercase mb-1">Интервал (сек)</label>
+                            <input type="number" id="siteInterval" value="60" min="10" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-400 uppercase mb-1">Таймаут (сек)</label>
+                            <input type="number" id="siteTimeout" value="5" min="1" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
+                        </div>
+                    </div>
+                </div>
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg text-gray-400 hover:text-white text-sm">Отмена</button>
+                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2 rounded-lg text-sm font-medium transition">Сохранить</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Модальное окно истории проверок (логов) -->
+    <div id="logsModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-3xl p-6 shadow-2xl">
+            <div class="flex justify-between items-center mb-6">
+                <div>
+                    <h3 id="logsModalTitle" class="text-xl font-bold text-white">История проверок</h3>
+                    <p id="logsModalSubtitle" class="text-xs text-gray-400 mt-0.5"></p>
+                </div>
+                <button onclick="closeLogsModal()" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
+            </div>
+            <div class="max-h-96 overflow-y-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead class="sticky top-0 bg-gray-800 border-b border-gray-700 text-gray-400 text-xs font-semibold uppercase">
+                        <tr>
+                            <th class="py-3 px-4">Время</th>
+                            <th class="py-3 px-4">Код</th>
+                            <th class="py-3 px-4">Отклик (мс)</th>
+                            <th class="py-3 px-4">Результат</th>
+                            <th class="py-3 px-4">Детали</th>
+                        </tr>
+                    </thead>
+                    <tbody id="logs-tbody" class="divide-y divide-gray-700/50 text-xs font-mono"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Скрипты -->
+    <script>
+        async function fetchWebsites() {
+            try {
+                const res = await fetch('/api/v1/websites');
+                const data = await res.json();
+                renderWebsites(data);
+            } catch (err) {
+                console.error("Failed to fetch websites:", err);
+            }
+        }
+
+        function renderWebsites(sites) {
+            const tbody = document.getElementById('websites-tbody');
+            if (!sites || sites.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-gray-500">Нет мониторируемых сайтов. Нажмите "Добавить сайт".</td></tr>';
+                document.getElementById('total-sites').innerText = 0;
+                document.getElementById('online-sites').innerText = 0;
+                document.getElementById('offline-sites').innerText = 0;
+                document.getElementById('avg-uptime').innerText = "100%";
+                return;
+            }
+
+            let online = 0;
+            let totalUptime = 0;
+
+            tbody.innerHTML = sites.map(s => {
+                const isUp = s.last_status_code && s.last_status_code >= 200 && s.last_status_code < 400;
+                if (isUp) online++;
+                const uptime = s.stats ? s.stats.uptime_percentage : 100;
+                totalUptime += uptime;
+
+                const statusBadge = isUp 
+                    ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> ${s.last_status_code || 'UP'}</span>`
+                    : `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20"><span class="w-2 h-2 rounded-full bg-rose-400"></span> ${s.last_status_code || 'DOWN'}</span>`;
+
+                let sslBadge = '<span class="text-gray-500 text-xs">N/A</span>';
+                if (s.ssl_expires_at) {
+                    const exp = new Date(s.ssl_expires_at);
+                    const days = Math.round((exp - new Date()) / (1000 * 60 * 60 * 24));
+                    const badgeClass = days > 14 ? 'text-gray-300' : 'text-amber-400 font-semibold';
+                    sslBadge = `<span class="${badgeClass} text-xs flex items-center gap-1"><i class="fa-solid fa-lock text-emerald-400 text-[10px]"></i> ${exp.toLocaleDateString()} (${days} дн)</span>`;
+                }
+
+                const avgResponse = s.stats ? Math.round(s.stats.avg_response_ms) : 0;
+
+                return `
+                    <tr class="hover:bg-gray-800/40 transition">
+                        <td class="py-4 px-6">
+                            <div class="font-bold text-white">${escapeHtml(s.name)}</div>
+                            <a href="${safeLink(s.url)}" target="_blank" rel="noopener noreferrer" class="text-xs text-indigo-400 hover:underline flex items-center gap-1 mt-0.5">
+                                ${escapeHtml(s.url)} <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                            </a>
+                        </td>
+                        <td class="py-4 px-6">${statusBadge}</td>
+                        <td class="py-4 px-6 font-semibold ${uptime >= 99 ? 'text-emerald-400' : 'text-amber-400'}">${uptime.toFixed(1)}%</td>
+                        <td class="py-4 px-6 text-gray-300 font-mono">${avgResponse} ms</td>
+                        <td class="py-4 px-6">${sslBadge}</td>
+                        <td class="py-4 px-6 text-right">
+                            <div class="flex justify-end gap-2">
+                                <button onclick="triggerCheck(${s.id})" title="Проверить сейчас" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition">
+                                    <i class="fa-solid fa-bolt text-amber-400"></i>
+                                </button>
+                                <button data-logs-id="${s.id}" title="История" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition">
+                                    <i class="fa-solid fa-chart-line text-indigo-400"></i>
+                                </button>
+                                <button onclick="deleteSite(${s.id})" title="Удалить" class="p-2 bg-gray-700 hover:bg-rose-900/40 hover:text-rose-400 rounded-lg text-gray-400 transition">
+                                    <i class="fa-solid fa-trash"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+			for (const button of tbody.querySelectorAll('[data-logs-id]')) {
+				const site = sites.find(s => String(s.id) === button.dataset.logsId);
+				button.addEventListener('click', () => openLogsModal(site.id, site.name));
+			}
+
+            document.getElementById('total-sites').innerText = sites.length;
+            document.getElementById('online-sites').innerText = online;
+            document.getElementById('offline-sites').innerText = sites.length - online;
+            document.getElementById('avg-uptime').innerText = (totalUptime / sites.length).toFixed(1) + '%';
+        }
+
+        async function submitNewSite(e) {
+            e.preventDefault();
+            const body = {
+                name: document.getElementById('siteName').value,
+                url: document.getElementById('siteUrl').value,
+                interval_seconds: parseInt(document.getElementById('siteInterval').value, 10) || 60,
+                timeout_seconds: parseInt(document.getElementById('siteTimeout').value, 10) || 5,
+            };
+
+            try {
+                const res = await fetch('/api/v1/websites', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-Requested-With': 'UptimeMonitor'},
+                    body: JSON.stringify(body)
+                });
+
+                if (res.ok) {
+                    document.getElementById('addSiteForm').reset();
+                    closeModal();
+                    fetchWebsites();
+                } else {
+                    alert("Ошибка добавления сайта");
+                }
+            } catch (err) {
+                console.error("Failed to add site:", err);
+                alert("Ошибка сети при добавлении сайта");
+            }
+        }
+
+        async function triggerCheck(id) {
+            try {
+                await fetch('/api/v1/websites/' + id + '/check', { method: 'POST', headers: {'X-Requested-With': 'UptimeMonitor'} });
+                setTimeout(fetchWebsites, 800);
+            } catch (err) {
+                console.error("Failed to trigger check:", err);
+            }
+        }
+
+        async function deleteSite(id) {
+            if (confirm("Вы уверены, что хотите удалить этот сайт?")) {
+                try {
+                    await fetch('/api/v1/websites/' + id, { method: 'DELETE', headers: {'X-Requested-With': 'UptimeMonitor'} });
+                    fetchWebsites();
+                } catch (err) {
+                    console.error("Failed to delete site:", err);
+                }
+            }
+        }
+
+        async function openLogsModal(id, name) {
+            document.getElementById('logsModalTitle').innerText = 'История логов: ' + name;
+            document.getElementById('logsModalSubtitle').innerText = 'Последние 50 проверок';
+            document.getElementById('logsModal').classList.remove('hidden');
+
+            const tbody = document.getElementById('logs-tbody');
+            tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-gray-400">Загрузка...</td></tr>';
+
+            try {
+                const res = await fetch('/api/v1/websites/' + id + '/logs');
+                const logs = await res.json();
+
+                if (!logs || logs.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-gray-500">Логи отсутствуют</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = logs.map(l => `
+                    <tr class="hover:bg-gray-700/30">
+                        <td class="py-2.5 px-4 text-gray-400">${new Date(l.checked_at).toLocaleString()}</td>
+                        <td class="py-2.5 px-4 font-bold ${l.is_successful ? 'text-emerald-400' : 'text-rose-400'}">${l.status_code || 'ERR'}</td>
+                        <td class="py-2.5 px-4 text-gray-300">${l.response_time_ms} ms</td>
+                        <td class="py-2.5 px-4">${l.is_successful ? '<span class="text-emerald-400">Успешно</span>' : '<span class="text-rose-400">Ошибка</span>'}</td>
+                        <td class="py-2.5 px-4 text-gray-400 truncate max-w-xs">${escapeHtml(l.error_message || '-')}</td>
+                    </tr>
+                `).join('');
+            } catch (err) {
+                console.error("Failed to fetch logs:", err);
+                tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-rose-400">Ошибка загрузки логов</td></tr>';
+            }
+        }
+
+        function closeLogsModal() {
+            document.getElementById('logsModal').classList.add('hidden');
+        }
+
+        function openModal() {
+            document.getElementById('addModal').classList.remove('hidden');
+        }
+
+        function closeModal() {
+            document.getElementById('addModal').classList.add('hidden');
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>"']/g, m => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            }[m]));
+        }
+
+        function safeLink(raw) {
+            try {
+                const url = new URL(raw);
+                if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password) return escapeHtml(url.href);
+            } catch (_) {}
+            return '#';
+        }
+
+        fetchWebsites();
+        setInterval(fetchWebsites, 15000);
+    </script>
+</body>
+</html>
