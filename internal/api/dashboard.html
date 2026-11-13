@@ -36,7 +36,7 @@
         <p class="mb-4 text-xs text-gray-400">Uptime и средний отклик рассчитаны по сохранённой истории. Каждый сайт проверяется с индивидуальным интервалом.</p>
 
         <!-- Карточки статистики -->
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+        <div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
             <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
                 <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Всего сайтов</div>
                 <div id="total-sites" class="text-3xl font-bold mt-2 text-white">0</div>
@@ -48,6 +48,10 @@
             <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
                 <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Офлайн (DOWN)</div>
                 <div id="offline-sites" class="text-3xl font-bold mt-2 text-rose-400">0</div>
+            </div>
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
+                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">На паузе</div>
+                <div id="paused-sites" class="text-3xl font-bold mt-2 text-gray-300">0</div>
             </div>
             <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
                 <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Средний Uptime</div>
@@ -188,6 +192,16 @@
             'A check is already running for this website': 'Проверка этого сайта уже выполняется',
             'Check cancelled while waiting for capacity': 'Проверка отменена при ожидании свободного слота',
         };
+        Object.assign(english, {
+            'На паузе': 'Paused',
+            'Приостановить': 'Pause monitoring',
+            'Возобновить': 'Resume monitoring',
+            'Последняя проверка: {time}': 'Last check: {time}',
+            'Проверок ещё не было': 'Not checked yet',
+            'Мониторинг приостановлен.': 'Monitoring paused.',
+            'Мониторинг возобновлён.': 'Monitoring resumed.',
+            'Не удалось изменить мониторинг: {error}': 'Could not change monitoring: {error}',
+        });
         let currentLanguage = 'en';
         try {
             const saved = localStorage.getItem('uptime-language');
@@ -329,20 +343,26 @@
                 document.getElementById('total-sites').innerText = 0;
                 document.getElementById('online-sites').innerText = 0;
                 document.getElementById('offline-sites').innerText = 0;
+                document.getElementById('paused-sites').innerText = 0;
                 document.getElementById('avg-uptime').innerText = "100%";
                 return;
             }
 
             let online = 0;
+            let paused = 0;
             let totalUptime = 0;
 
             tbody.innerHTML = sites.map(s => {
+                const active = s.is_active;
+                if (!active) paused++;
                 const isUp = s.last_status_code && s.last_status_code >= 200 && s.last_status_code < 400;
-                if (isUp) online++;
+                if (active && isUp) online++;
                 const uptime = s.stats ? s.stats.uptime_percentage : 100;
                 totalUptime += uptime;
 
-                const statusBadge = isUp 
+                const statusBadge = !active
+                    ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-gray-700 text-gray-300"><i class="fa-solid fa-pause"></i> ${t('На паузе')}</span><div class="text-xs text-gray-500 mt-1">${escapeHtml(s.last_checked_at ? t('Последняя проверка: {time}', {time: new Date(s.last_checked_at).toLocaleString(locale())}) : t('Проверок ещё не было'))}</div>`
+                    : isUp
                     ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> ${s.last_status_code || 'UP'}</span>`
                     : `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20"><span class="w-2 h-2 rounded-full bg-rose-400"></span> ${s.last_status_code || 'DOWN'}</span>`;
 
@@ -370,6 +390,9 @@
                         <td class="py-4 px-6">${sslBadge}</td>
                         <td class="py-4 px-6 text-right">
                             <div class="flex justify-end gap-2">
+                                <button data-monitoring-id="${s.id}" onclick="setMonitoring(${s.id}, ${!active})" title="${t(active ? 'Приостановить' : 'Возобновить')}" aria-label="${t(active ? 'Приостановить' : 'Возобновить')}" ${pendingMonitoring.has(s.id) ? 'disabled' : ''} class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition disabled:opacity-50 disabled:cursor-wait">
+                                    <i class="fa-solid ${active ? 'fa-pause' : 'fa-play'}"></i>
+                                </button>
                                 <button data-check-id="${s.id}" onclick="triggerCheck(${s.id})" title="Проверить сейчас" aria-label="Проверить сейчас" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition disabled:opacity-50 disabled:cursor-wait">
                                     <i class="fa-solid fa-bolt text-amber-400"></i>
                                 </button>
@@ -392,7 +415,8 @@
 
             document.getElementById('total-sites').innerText = number(sites.length);
             document.getElementById('online-sites').innerText = number(online);
-            document.getElementById('offline-sites').innerText = number(sites.length - online);
+            document.getElementById('offline-sites').innerText = number(sites.length - paused - online);
+            document.getElementById('paused-sites').innerText = number(paused);
             document.getElementById('avg-uptime').innerText = number(totalUptime / sites.length, 1) + '%';
         }
 
@@ -422,6 +446,32 @@
             } catch (err) {
                 console.error("Failed to add site:", err);
                 alert(t('Ошибка сети при добавлении сайта'));
+            }
+        }
+
+        const pendingMonitoring = new Set();
+        async function setMonitoring(id, active) {
+            if (pendingMonitoring.has(id)) return;
+            pendingMonitoring.add(id);
+            if (lastSites) renderWebsites(lastSites);
+            try {
+                const res = await fetch('/api/v1/websites/' + id + '/monitoring', {
+                    method: 'PATCH',
+                    headers: {'Content-Type': 'application/json', 'X-Requested-With': 'UptimeMonitor'},
+                    body: JSON.stringify({is_active: active}),
+                });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                // Update only this field locally; a concurrent refresh may have older data.
+                if (refreshPromise) await refreshPromise;
+                const site = lastSites?.find(site => site.id === id);
+                if (site) site.is_active = active;
+                showCheckFeedback(active ? 'Мониторинг возобновлён.' : 'Мониторинг приостановлен.');
+                await fetchWebsites();
+            } catch (err) {
+                showCheckFeedback('Не удалось изменить мониторинг: {error}', {error: err});
+            } finally {
+                pendingMonitoring.delete(id);
+                if (lastSites) renderWebsites(lastSites);
             }
         }
 

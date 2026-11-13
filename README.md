@@ -99,6 +99,16 @@ A small Ubuntu/Debian VPS with 2 vCPU, 2–4 GB RAM and 30–40 GB SSD is a reas
 
 For public access, use a domain and an HTTPS reverse proxy instead of publishing the plain-HTTP application port. Keep the database private. This is intended as a small single-admin deployment, not a public multi-user service.
 
+## Pausing monitoring
+
+Use the pause/play button beside a website to pause or resume automatic checks without deleting its settings or history. Paused websites have a neutral status and a separate counter; they are excluded from UP/DOWN totals. Historical uptime and response statistics still include their retained checks.
+
+Manual checks remain available while paused and do not resume automatic monitoring or send Telegram alerts. An automatic check already running when paused may finish and save its result. Pausing also stops automatic SSL expiry checks, so certificate information may become stale. Normal history retention still applies.
+
+The state is stored in the existing `is_active` database column and survives restarts; no new migration is required. Resume uses the normal scheduler and stored interval. The first check after a state change establishes a fresh UP/DOWN notification baseline instead of reporting changes across an unobserved gap. SSL expiry warnings may be sent again after resuming.
+
+API: `PATCH /api/v1/websites/{id}/monitoring` with `Content-Type: application/json`, `X-Requested-With: UptimeMonitor`, existing authentication, and body `{"is_active":false}` (pause) or `{"is_active":true}` (resume). Only scheduling state is updated. Missing sites return 404.
+
 ## Maintenance and backups
 
 ### Applying this update

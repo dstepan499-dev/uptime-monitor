@@ -179,6 +179,22 @@ func (r *Repository) UpdateWebsite(ctx context.Context, w *Website) error {
 	return nil
 }
 
+// SetWebsiteActive changes only scheduling state, preserving settings and history.
+func (r *Repository) SetWebsiteActive(ctx context.Context, id int, active bool) error {
+	res, err := r.db.ExecContext(ctx, `UPDATE websites SET is_active = $1 WHERE id = $2`, active, id)
+	if err != nil {
+		return fmt.Errorf("failed to change monitoring state: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 func (r *Repository) DeleteWebsite(ctx context.Context, id int) error {
 	query := `DELETE FROM websites WHERE id = $1;`
 	res, err := r.db.ExecContext(ctx, query, id)

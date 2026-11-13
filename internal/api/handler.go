@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -16,8 +18,19 @@ import (
 	"github.com/dstepan499-dev/uptime-monitor/internal/repository"
 )
 
+type websiteRepository interface {
+	GetAllWebsites(context.Context) ([]repository.Website, error)
+	GetWebsiteByID(context.Context, int) (*repository.Website, error)
+	GetWebsiteStats(context.Context, int) (*repository.WebsiteStats, error)
+	CreateWebsite(context.Context, *repository.Website) error
+	UpdateWebsite(context.Context, *repository.Website) error
+	SetWebsiteActive(context.Context, int, bool) error
+	DeleteWebsite(context.Context, int) error
+	GetCheckLogs(context.Context, int, int) ([]repository.CheckLog, error)
+}
+
 type Server struct {
-	repo   *repository.Repository
+	repo   websiteRepository
 	engine *pinger.Engine
 }
 
@@ -167,6 +180,9 @@ func (s *Server) handleWebsiteByID(w http.ResponseWriter, r *http.Request) {
 		case "check":
 			s.handleWebsiteCheck(w, r, id)
 			return
+		case "monitoring":
+			s.handleWebsiteMonitoring(w, r, id)
+			return
 		default:
 			jsonError(w, http.StatusNotFound, "Endpoint not found")
 			return
@@ -213,6 +229,43 @@ func (s *Server) handleWebsiteByID(w http.ResponseWriter, r *http.Request) {
 	default:
 		jsonError(w, http.StatusMethodNotAllowed, "Method not allowed")
 	}
+}
+
+func (s *Server) handleWebsiteMonitoring(w http.ResponseWriter, r *http.Request, id int) {
+	if r.Method != http.MethodPatch {
+		w.Header().Set("Allow", http.MethodPatch)
+		jsonError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		jsonError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return
+	}
+	var req struct {
+		IsActive *bool `json:"is_active"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil || req.IsActive == nil {
+		jsonError(w, http.StatusBadRequest, "is_active must be a boolean")
+		return
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		jsonError(w, http.StatusBadRequest, "expected one JSON object")
+		return
+	}
+	if err := s.repo.SetWebsiteActive(r.Context(), id, *req.IsActive); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, http.StatusNotFound, "Website not found")
+		} else {
+			jsonError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	s.engine.ResetNotificationState(id)
+	jsonResponse(w, http.StatusOK, map[string]bool{"is_active": *req.IsActive})
 }
 
 func (s *Server) handleWebsiteLogs(w http.ResponseWriter, r *http.Request, websiteID int) {
