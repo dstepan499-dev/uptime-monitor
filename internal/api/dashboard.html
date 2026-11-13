@@ -27,6 +27,8 @@
             </div>
         </div>
 
+        <div id="check-feedback" role="status" aria-live="polite" class="hidden mb-4 p-3 rounded-lg bg-gray-800 text-gray-100"></div>
+
         <!-- Карточки статистики -->
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
             <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
@@ -136,6 +138,26 @@
 
     <!-- Скрипты -->
     <script>
+        const pendingChecks = new Set();
+
+        function updateCheckButtons() {
+            for (const button of document.querySelectorAll('[data-check-id]')) {
+                const pending = pendingChecks.has(Number(button.dataset.checkId));
+                button.disabled = pending;
+                button.setAttribute('aria-busy', String(pending));
+                button.title = pending ? 'Проверка выполняется…' : 'Проверить сейчас';
+                button.innerHTML = pending
+                    ? '<i class="fa-solid fa-spinner fa-spin text-amber-400"></i>'
+                    : '<i class="fa-solid fa-bolt text-amber-400"></i>';
+            }
+        }
+
+        function showCheckFeedback(message) {
+            const feedback = document.getElementById('check-feedback');
+            feedback.textContent = message;
+            feedback.classList.remove('hidden');
+        }
+
         async function fetchWebsites() {
             try {
                 const res = await fetch('/api/v1/websites');
@@ -194,7 +216,7 @@
                         <td class="py-4 px-6">${sslBadge}</td>
                         <td class="py-4 px-6 text-right">
                             <div class="flex justify-end gap-2">
-                                <button onclick="triggerCheck(${s.id})" title="Проверить сейчас" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition">
+                                <button data-check-id="${s.id}" onclick="triggerCheck(${s.id})" title="Проверить сейчас" aria-label="Проверить сейчас" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition disabled:opacity-50 disabled:cursor-wait">
                                     <i class="fa-solid fa-bolt text-amber-400"></i>
                                 </button>
                                 <button data-logs-id="${s.id}" title="История" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition">
@@ -208,6 +230,7 @@
                     </tr>
                 `;
             }).join('');
+            updateCheckButtons();
 			for (const button of tbody.querySelectorAll('[data-logs-id]')) {
 				const site = sites.find(s => String(s.id) === button.dataset.logsId);
 				button.addEventListener('click', () => openLogsModal(site.id, site.name));
@@ -249,11 +272,26 @@
         }
 
         async function triggerCheck(id) {
+            if (pendingChecks.has(id)) return;
+            pendingChecks.add(id);
+            updateCheckButtons();
+            showCheckFeedback('Выполняется проверка сайта…');
             try {
-                await fetch('/api/v1/websites/' + id + '/check', { method: 'POST', headers: {'X-Requested-With': 'UptimeMonitor'} });
-                setTimeout(fetchWebsites, 800);
+                const res = await fetch('/api/v1/websites/' + id + '/check', { method: 'POST', headers: {'X-Requested-With': 'UptimeMonitor'} });
+                const result = await res.json();
+                if (!res.ok) {
+                    throw new Error(result.error || 'HTTP ' + res.status);
+                }
+                showCheckFeedback(result.IsSuccessful
+                    ? `Проверка завершена: HTTP ${result.StatusCode}, отклик ${result.ResponseTimeMS} мс.`
+                    : `Проверка завершена с ошибкой: ${result.ErrorMessage || ('HTTP ' + (result.StatusCode || 'нет ответа'))}.`);
+                await fetchWebsites();
             } catch (err) {
                 console.error("Failed to trigger check:", err);
+                showCheckFeedback('Не удалось выполнить проверку: ' + err.message);
+            } finally {
+                pendingChecks.delete(id);
+                updateCheckButtons();
             }
         }
 
