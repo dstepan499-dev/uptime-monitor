@@ -38,14 +38,17 @@ type Engine struct {
 	checkSlots   chan struct{}
 	inFlight     sync.Map
 	stopOnce     sync.Once
+	notifyMu     sync.Mutex
+	notifyEpoch  map[int]uint64
 }
 
 func NewEngine(repo Repository, notif *notifier.Notifier) *Engine {
 	return &Engine{
-		repo:       repo,
-		notifier:   notif,
-		stopChan:   make(chan struct{}),
-		checkSlots: make(chan struct{}, 10),
+		repo:        repo,
+		notifier:    notif,
+		stopChan:    make(chan struct{}),
+		checkSlots:  make(chan struct{}, 10),
+		notifyEpoch: make(map[int]uint64),
 	}
 }
 
@@ -79,6 +82,16 @@ func (e *Engine) Start(ctx context.Context, checkInterval time.Duration) {
 
 func (e *Engine) Stop() {
 	e.stopOnce.Do(func() { close(e.stopChan) })
+}
+
+// ResetNotificationState establishes a fresh baseline after a monitoring change.
+// Epochs prevent an older in-flight check from restoring a stale baseline.
+func (e *Engine) ResetNotificationState(id int) {
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
+	e.notifyEpoch[id]++
+	e.statusMap.Delete(id)
+	e.sslNotifyMap.Delete(id)
 }
 
 func (e *Engine) runCheckCycle(ctx context.Context, workers *sync.WaitGroup) {
@@ -162,6 +175,9 @@ func (e *Engine) CheckAndSave(ctx context.Context, w *repository.Website) *Check
 }
 
 func (e *Engine) checkAndSave(ctx context.Context, w *repository.Website) *CheckResult {
+	e.notifyMu.Lock()
+	epoch := e.notifyEpoch[w.ID]
+	e.notifyMu.Unlock()
 	statusCode, responseMS, sslExpiry, pingErr := PingWebsite(ctx, w)
 
 	isSuccessful := pingErr == nil && statusCode >= 200 && statusCode < 400
@@ -193,13 +209,26 @@ func (e *Engine) checkAndSave(ctx context.Context, w *repository.Website) *Check
 		log.Printf("[Pinger] Failed to update website status for %d (%s): %v", w.ID, w.Name, err)
 	}
 
+	e.notifyMu.Lock()
+	if w.IsActive && epoch == e.notifyEpoch[w.ID] {
+		e.sendCheckNotifications(w, isSuccessful, statusCode, responseMS, errMsg, sslExpiry)
+	}
+	e.notifyMu.Unlock()
+
+	return &CheckResult{
+		WebsiteID:      w.ID,
+		StatusCode:     sc,
+		ResponseTimeMS: responseMS,
+		IsSuccessful:   isSuccessful,
+		ErrorMessage:   errMsg,
+		SSLExpiresAt:   sslExpiry,
+	}
+}
+
+func (e *Engine) sendCheckNotifications(w *repository.Website, isSuccessful bool, statusCode, responseMS int, errMsg *string, sslExpiry *time.Time) {
 	lastStatus, existed := e.statusMap.Load(w.ID)
 	if !existed {
-		if w.LastStatusCode != nil {
-			e.statusMap.Store(w.ID, *w.LastStatusCode >= 200 && *w.LastStatusCode < 400)
-		} else {
-			e.statusMap.Store(w.ID, isSuccessful)
-		}
+		e.statusMap.Store(w.ID, isSuccessful)
 	} else {
 		wasUp := lastStatus.(bool)
 		if wasUp && !isSuccessful {
@@ -227,14 +256,6 @@ func (e *Engine) checkAndSave(ctx context.Context, w *repository.Website) *Check
 		}
 	}
 
-	return &CheckResult{
-		WebsiteID:      w.ID,
-		StatusCode:     sc,
-		ResponseTimeMS: responseMS,
-		IsSuccessful:   isSuccessful,
-		ErrorMessage:   errMsg,
-		SSLExpiresAt:   sslExpiry,
-	}
 }
 
 func PingWebsite(ctx context.Context, w *repository.Website) (int, int, *time.Time, error) {

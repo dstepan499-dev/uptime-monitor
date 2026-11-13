@@ -94,3 +94,60 @@ func TestSchedulerClaimsSiteAndCancelsWorkers(t *testing.T) {
 	e.Stop()
 	e.Stop()
 }
+
+type pausedRepo struct {
+	schedulerRepo
+	saved int
+}
+
+func (r *pausedRepo) SaveCheckLogs(context.Context, *repository.CheckLog) error {
+	r.saved++
+	return nil
+}
+
+func TestPausedSiteAndManualCheck(t *testing.T) {
+	r := &pausedRepo{schedulerRepo: schedulerRepo{
+		site: repository.Website{ID: 1, IsActive: false, URL: "invalid://example.com"},
+	}}
+	e := NewEngine(r, notifier.New("", ""))
+	var workers sync.WaitGroup
+	e.runCheckCycle(context.Background(), &workers)
+	workers.Wait()
+	if r.saved != 0 {
+		t.Fatal("paused site was scheduled")
+	}
+	// URL validation fails locally; no external request is needed to test saving.
+	result := e.CheckAndSave(context.Background(), &r.site)
+	if result == nil || r.saved != 1 || r.site.IsActive {
+		t.Fatal("manual check must save a result without resuming monitoring")
+	}
+	if _, exists := e.statusMap.Load(1); exists {
+		t.Fatal("paused manual check must not establish notification state")
+	}
+	r.site.IsActive = true
+	if !checkDue(r.site, time.Now()) {
+		t.Fatal("resumed overdue site must be eligible")
+	}
+}
+
+func TestResetNotificationState(t *testing.T) {
+	e := NewEngine(nil, notifier.New("", ""))
+	e.statusMap.Store(1, false)
+	e.sslNotifyMap.Store(1, time.Now())
+	e.ResetNotificationState(1)
+	if _, exists := e.statusMap.Load(1); exists {
+		t.Fatal("old status retained")
+	}
+	if _, exists := e.sslNotifyMap.Load(1); exists {
+		t.Fatal("old SSL notification retained")
+	}
+	if e.notifyEpoch[1] != 1 {
+		t.Fatal("in-flight notification generation not invalidated")
+	}
+	old := 500
+	site := &repository.Website{ID: 1, IsActive: true, LastStatusCode: &old}
+	e.sendCheckNotifications(site, true, 200, 1, nil, nil)
+	if status, _ := e.statusMap.Load(1); status != true {
+		t.Fatal("first resumed result must become the new baseline")
+	}
+}

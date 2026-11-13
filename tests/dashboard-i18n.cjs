@@ -34,7 +34,7 @@ function createPage(language, saved, blockedStorage = false) {
             getItem() { if (blockedStorage) throw new Error('blocked'); return saved; },
             setItem(_key, value) { if (blockedStorage) throw new Error('blocked'); saved = value; },
         },
-        fetch(url) { return new Promise(resolve => requests.push({url, resolve})); },
+        fetch(url, options) { return new Promise(resolve => requests.push({url, options, resolve})); },
         AbortController, URL, console: {error() {}},
         setTimeout() { return 1; }, clearTimeout() {}, setInterval() {}, alert() {}, confirm() { return false; },
     });
@@ -62,7 +62,7 @@ function createPage(language, saved, blockedStorage = false) {
     assert.match(page.element('refresh-status').textContent, /Data updated at/);
     assert.equal(page.element('refresh-button').disabled, false);
 
-    page.run(`lastSites = [{id: 1, name: '<script>user</script>', url: 'https://example.com', last_status_code: 200,
+    page.run(`lastSites = [{id: 1, is_active: true, name: '<script>user</script>', url: 'https://example.com', last_status_code: 200,
         ssl_expires_at: '2028-01-01T00:00:00Z', stats: {uptime_percentage: 99.5, avg_response_ms: 123}}]; setLanguage('en');`);
     assert.match(page.element('websites-tbody').innerHTML, /99\.5%/);
     assert.match(page.element('websites-tbody').innerHTML, /&lt;script&gt;user/);
@@ -83,5 +83,34 @@ function createPage(language, saved, blockedStorage = false) {
     assert.equal(createPage('ru-RU', null, true).run('currentLanguage'), 'ru');
     assert.equal(createPage('ru-RU', 'en').run('currentLanguage'), 'en');
     assert.equal(createPage('fr-FR', 'invalid').run('currentLanguage'), 'en');
-    console.log('Dashboard RU/EN tests passed');
+    page.run(`lastSites.push({id: 2, is_active: false, name: 'Paused', url: 'https://example.org', last_status_code: 500}); setLanguage('en');`);
+    assert.equal(page.element('online-sites').innerText, '1');
+    assert.equal(page.element('offline-sites').innerText, '0');
+    assert.equal(page.element('paused-sites').innerText, '1');
+    assert.match(page.element('websites-tbody').innerHTML, /Resume monitoring/);
+    assert.match(page.element('websites-tbody').innerHTML, /triggerCheck\(2\)/);
+    const pause = page.run('setMonitoring(1, false)');
+    const mutation = page.requests.at(-1);
+    assert.equal(mutation.url, '/api/v1/websites/1/monitoring');
+    assert.equal(mutation.options.method, 'PATCH');
+    assert.equal(mutation.options.body, '{"is_active":false}');
+    const count = page.requests.length;
+    await page.run('setMonitoring(1, false)');
+    assert.equal(page.requests.length, count, 'duplicate mutation blocked');
+    mutation.resolve({ok: true});
+    await new Promise(resolve => setImmediate(resolve));
+    page.requests.at(-1).resolve({ok: true, json: async () => [{id: 1, is_active: false, name: 'Paused', url: 'https://example.com'}]});
+    await pause;
+    assert.equal(page.element('paused-sites').innerText, '1');
+    assert.equal(page.element('online-sites').innerText, '0');
+    page.run("setLanguage('ru')");
+    assert.match(page.element('websites-tbody').innerHTML, /Возобновить/);
+    assert.match(page.element('check-feedback').textContent, /Мониторинг приостановлен/);
+    const failed = page.run('setMonitoring(1, true)');
+    page.requests.at(-1).resolve({ok: false, status: 500});
+    await failed;
+    assert.equal(page.run('lastSites[0].is_active'), false);
+    assert.equal(page.run('pendingMonitoring.size'), 0);
+    assert.match(page.element('check-feedback').textContent, /Не удалось изменить мониторинг/);
+    console.log('Dashboard RU/EN and monitoring tests passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
