@@ -27,6 +27,8 @@ POSTGRES_PASSWORD=REPLACE_WITH_RANDOM_DATABASE_PASSWORD
 DATABASE_URL=postgres://postgres:REPLACE_WITH_RANDOM_DATABASE_PASSWORD@postgres:5432/monitor?sslmode=disable
 ADMIN_USER=admin
 ADMIN_PASSWORD=REPLACE_WITH_DIFFERENT_RANDOM_ADMIN_PASSWORD
+HISTORY_RETENTION_DAYS=90
+SCHEDULER_POLL_SECONDS=1
 ```
 
 Use the same database password in both database settings. Long random hexadecimal passwords avoid URI escaping issues. These settings are for a new database; do not overwrite existing credentials to reset a deployed database. Restrict access to `.env` (for example, `chmod 600 .env` on Linux).
@@ -50,15 +52,19 @@ Changing `POSTGRES_PASSWORD` does **not** change the password of an existing dat
 
 ## Using the dashboard
 
+The dashboard supports English and Russian. Use the **EN / RU** selector in the header; the choice is saved in browser local storage. On first visit, Russian browser locales select Russian and other locales select English. If local storage is blocked, switching still works for the current page. Dates and numbers follow the selected locale. Switching languages does not reload data or reset forms and in-flight checks. User names, URLs, and unknown technical error details are not translated; server logs and Telegram messages remain in English.
+
 - **Add website** creates an active monitor and starts an initial check. Only monitor websites you are authorized to check.
 - **Refresh / Обновить** reloads saved data from the API; it does not run new website checks. It shows a busy indicator, prevents overlapping refresh requests, and displays the last successful refresh time. HTTP/network errors and the 15-second request timeout are shown without clearing the previously loaded table.
 - **Lightning / Проверить сейчас** runs an immediate check for that website, saves its result, and reloads the table. The button is disabled while running and displays a spinner; a status message shows the result or request error.
 - **Chart / История** displays the latest 50 saved checks.
 - **Trash / Удалить** deletes the monitor and its saved history after confirmation.
 
-The dashboard reloads saved data automatically every 15 seconds. The scheduler uses a separate global check interval: `CHECK_INTERVAL_SECONDS`, defaulting to 30 seconds and currently set to 30 in Compose. Per-website intervals are stored but are not yet used by the scheduler.
+The dashboard reloads saved data automatically every 15 seconds. Each active website uses its own `interval_seconds` (10–86400 seconds, default 60). The scheduler polls every `SCHEDULER_POLL_SECONDS` (default 1, allowed 1–60); this is scheduling resolution, not a global website interval. The old `CHECK_INTERVAL_SECONDS` setting is no longer used. Existing monitors immediately use their stored intervals after upgrading.
 
-The response-time column is an average over saved history, not the most recent check. Uptime is the percentage of successful saved checks (including manual checks), not a time-weighted availability measurement. No-history monitors currently display 100%; that is not evidence of availability. HTTP statuses from 200 through 399 are considered successful.
+Intervals are measured from completion of the last saved check, including manual checks. Never-checked and overdue sites are eligible immediately; missed checks are not replayed. At most ten checks run concurrently, and a site cannot be checked concurrently by manual and scheduled sources in the same process. Busy manual requests return a result explaining that a check is already running. Scheduling can be delayed by polling resolution or capacity. Run only one application instance: scheduling claims are process-local.
+
+The response-time column is an average over retained history, not the most recent check. Uptime is the percentage of successful retained checks (including manual checks), not a time-weighted availability measurement. No-history monitors currently display 100%; that is not evidence of availability. HTTP statuses from 200 through 399 are considered successful.
 
 ## Private VPS deployment
 
@@ -95,6 +101,29 @@ For public access, use a domain and an HTTPS reverse proxy instead of publishing
 
 ## Maintenance and backups
 
+### Applying this update
+
+This update includes individual scheduling, history retention, and the EN / RU dashboard. Before updating an existing installation:
+
+1. Back up the database using the commands below and store a copy off-server.
+2. Remove the obsolete `CHECK_INTERVAL_SECONDS` setting from your local `.env`. Add `SCHEDULER_POLL_SECONDS=1` and `HISTORY_RETENTION_DAYS=90` (or `0` to leave history untouched). Local `.env` files are not tracked or updated by Git. Keep only one `DATABASE_URL` entry, using the `postgres` hostname for Compose.
+3. Pull the current branch, validate Compose, and rebuild/recreate the API:
+
+   ```sh
+   git pull --ff-only
+   docker compose config --quiet
+   docker compose up --build -d api
+   docker compose logs --tail=100 api
+   ```
+
+4. Confirm `/healthz` responds, sign in to the dashboard, and verify the language selector and new check history. Existing monitors now use their stored intervals rather than the previous global interval.
+
+**Refreshing the browser is not enough to apply source changes.** `dashboard.html` is embedded in the Go binary using `go:embed`. Rebuild the image and recreate the container; `docker compose restart api` alone does not rebuild it. After deployment, use Ctrl+F5 if the browser still displays an older page.
+
+Retention runs immediately on startup. To postpone deletion, set `HISTORY_RETENTION_DAYS=0` before recreating the API. Schema initialization errors now stop startup instead of allowing a partially functional service to run; inspect the API logs if startup fails.
+
+### Routine operations
+
 Run these commands from the deployed repository directory (add `sudo` before Docker commands if needed):
 
 ```sh
@@ -129,7 +158,29 @@ chmod 700 /opt/uptime-monitor/backups
 
 Schedule backups, copy them off-server, and test restoration into a separate test database. Protect `.env` separately in a secrets manager or other secure storage. Backups stored only on the VPS do not protect against losing that VPS.
 
-History has no automatic retention yet. At a 30-second interval, each continuously active monitor adds approximately 2,880 scheduled check records per day, plus manual checks. Watch disk usage and plan retention before long-term operation. Use an independent external check for the monitoring server itself.
+For Windows PowerShell, avoid redirecting a binary `pg_dump -Fc` stream through PowerShell. Create the dump inside the database container, then copy it to a protected directory outside the repository:
+
+```powershell
+$backupDir = Join-Path $HOME 'uptime-monitor-backups'
+New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+$backup = Join-Path $backupDir ("monitor-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.dump')
+docker compose exec -T postgres pg_dump -U postgres -d monitor -Fc -f /tmp/monitor-backup.dump
+if ($LASTEXITCODE -ne 0) { throw 'Database backup failed' }
+docker compose cp postgres:/tmp/monitor-backup.dump $backup
+if ($LASTEXITCODE -ne 0) { throw 'Backup copy failed' }
+docker compose exec -T postgres pg_restore --list /tmp/monitor-backup.dump
+if ($LASTEXITCODE -ne 0) { throw 'Backup archive could not be read' }
+```
+
+Listing the archive checks readability, not successful restoration; test restoring to a separate database as well. Backup archives contain website details and history: restrict file access and do not commit them to Git.
+
+### History retention
+
+`HISTORY_RETENTION_DAYS` defaults to **90**; set it to **0** to disable cleanup. Allowed values are 0–36500; invalid configuration stops startup. Compose forwards this setting from `.env`. Cleanup runs at startup and every 24 hours, removing records strictly older than the UTC cutoff in batches of 1,000 with a two-minute limit per run. Failed or incomplete runs are logged and retried at the next scheduled run. Large backlogs may require several runs. The standalone `checked_at` index is created automatically at startup; SQL migration `000002_retention_index.up.sql` documents the same change. Index creation can delay startup on large existing databases; plan a maintenance window.
+
+**Back up existing history before enabling retention.** Deleted details cannot be recovered without a backup. No aggregation is performed: uptime and average response time use only retained records. The latest website status and certificate information are not removed. PostgreSQL can reuse freed space, but cleanup does not necessarily shrink database files on disk.
+
+For example, a 30-second interval adds approximately 2,880 scheduled records per day per website, plus manual checks. Watch disk usage even with retention enabled. Use an independent external check for the monitoring server itself.
 
 ## Security behavior
 
@@ -142,8 +193,12 @@ History has no automatic retention yet. At a 30-second interval, each continuous
 - All check sources share a maximum of 10 concurrent network checks. The initial check has an independent bounded context.
 - Container builds exclude local secrets and the runtime uses a non-root account, read-only filesystem and no Linux capabilities.
 
-The dashboard still uses external CDN assets and inline scripts; its CSP is therefore not a strict no-inline policy. No application-level permissions or multi-user roles are implemented. Individual monitor intervals are stored but the scheduler currently uses `CHECK_INTERVAL_SECONDS` (default 30). History retention, monitor quotas, readiness checks, and audit logging remain future work. Network egress rules are recommended as defense in depth.
+The dashboard still uses external CDN assets and inline scripts; its CSP is therefore not a strict no-inline policy. No application-level permissions or multi-user roles are implemented. Monitor quotas, readiness checks, and audit logging remain future work. Network egress rules are recommended as defense in depth.
 
 ## Validation
 
+Dashboard localization logic can be tested without third-party packages using `node tests/dashboard-i18n.cjs` (Node.js 22), or `docker run --rm --mount type=bind,source="${PWD}",target=/app,readonly --workdir /app node:22-alpine node tests/dashboard-i18n.cjs`. These are DOM-stub unit tests, not a substitute for checking layout and interactions in a real browser.
+
 Run `go test ./...`, `go vet ./...` and `go build ./cmd/server`. Tests use local isolated HTTP servers; production public-address restrictions remain enabled in `PingWebsite`.
+
+The optional repository integration test uses `TEST_DATABASE_URL` to connect to PostgreSQL and creates a session-local temporary table; it does not delete persistent history. Use a dedicated test database/account and run `go test -v ./internal/repository -run TestRetentionPostgres -count=1` with that environment variable set.

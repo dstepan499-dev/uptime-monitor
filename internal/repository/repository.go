@@ -56,6 +56,7 @@ func (r *Repository) InitSchema(ctx context.Context) error {
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_check_logs_website_id_checked_at ON check_logs(website_id, checked_at DESC);
+ CREATE INDEX IF NOT EXISTS idx_check_logs_checked_at ON check_logs(checked_at);
 	`
 	_, err := r.db.ExecContext(ctx, schema)
 	if err != nil {
