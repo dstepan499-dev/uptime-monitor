@@ -18,7 +18,7 @@
                 <p class="text-gray-400 text-sm mt-1">Система автоматического мониторинга сервисов и SSL-сертификатов</p>
             </div>
             <div class="flex gap-3">
-                <button onclick="fetchWebsites()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2">
+                <button id="refresh-button" onclick="fetchWebsites()" aria-busy="false" title="Загрузить сохранённые данные сайтов" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 disabled:opacity-50 disabled:cursor-wait">
                     <i class="fa-solid fa-rotate"></i> Обновить
                 </button>
                 <button onclick="openModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 shadow-lg shadow-indigo-600/30">
@@ -28,6 +28,7 @@
         </div>
 
         <div id="check-feedback" role="status" aria-live="polite" class="hidden mb-4 p-3 rounded-lg bg-gray-800 text-gray-100"></div>
+        <div id="refresh-status" role="status" aria-live="polite" class="mb-4 text-sm text-gray-400">Данные ещё не загружены</div>
 
         <!-- Карточки статистики -->
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
@@ -139,6 +140,7 @@
     <!-- Скрипты -->
     <script>
         const pendingChecks = new Set();
+        let refreshPromise = null;
 
         function updateCheckButtons() {
             for (const button of document.querySelectorAll('[data-check-id]')) {
@@ -158,14 +160,42 @@
             feedback.classList.remove('hidden');
         }
 
-        async function fetchWebsites() {
-            try {
-                const res = await fetch('/api/v1/websites');
-                const data = await res.json();
-                renderWebsites(data);
-            } catch (err) {
-                console.error("Failed to fetch websites:", err);
-            }
+        function fetchWebsites() {
+            if (refreshPromise) return refreshPromise;
+            const button = document.getElementById('refresh-button');
+            const status = document.getElementById('refresh-status');
+            button.disabled = true;
+            button.setAttribute('aria-busy', 'true');
+            button.innerHTML = '<i class="fa-solid fa-rotate fa-spin"></i> Обновление…';
+
+            refreshPromise = (async () => {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 15000);
+                try {
+                    const res = await fetch('/api/v1/websites', { signal: controller.signal });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    const data = await res.json();
+                    if (!Array.isArray(data)) throw new Error('Некорректный ответ сервера');
+                    renderWebsites(data);
+                    status.textContent = 'Данные обновлены в ' + new Date().toLocaleTimeString();
+                    status.classList.remove('text-rose-400');
+                    status.classList.add('text-gray-400');
+                } catch (err) {
+                    console.error("Failed to fetch websites:", err);
+                    status.textContent = 'Не удалось обновить данные: ' +
+                        (err.name === 'AbortError' ? 'превышено время ожидания' : err.message) +
+                        '. Ранее загруженные данные сохранены на экране.';
+                    status.classList.remove('text-gray-400');
+                    status.classList.add('text-rose-400');
+                } finally {
+                    clearTimeout(timeout);
+                    button.disabled = false;
+                    button.setAttribute('aria-busy', 'false');
+                    button.innerHTML = '<i class="fa-solid fa-rotate"></i> Обновить';
+                    refreshPromise = null;
+                }
+            })();
+            return refreshPromise;
         }
 
         function renderWebsites(sites) {
