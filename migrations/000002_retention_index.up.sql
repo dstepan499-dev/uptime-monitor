@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS idx_check_logs_checked_at ON check_logs(checked_at);

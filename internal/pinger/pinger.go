@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 
@@ -21,16 +22,25 @@ type CheckResult struct {
 	SSLExpiresAt   *time.Time
 }
 
+type Repository interface {
+	GetActiveWebsites(context.Context) ([]repository.Website, error)
+	GetWebsiteByID(context.Context, int) (*repository.Website, error)
+	SaveCheckLogs(context.Context, *repository.CheckLog) error
+	UpdateWebsiteStatus(context.Context, int, *int, *time.Time) error
+}
+
 type Engine struct {
-	repo         *repository.Repository
+	repo         Repository
 	notifier     *notifier.Notifier
 	statusMap    sync.Map // map[int]bool (last status: true for UP, false for DOWN)
 	sslNotifyMap sync.Map // map[int]time.Time (last ssl alert sent time)
 	stopChan     chan struct{}
 	checkSlots   chan struct{}
+	inFlight     sync.Map
+	stopOnce     sync.Once
 }
 
-func NewEngine(repo *repository.Repository, notif *notifier.Notifier) *Engine {
+func NewEngine(repo Repository, notif *notifier.Notifier) *Engine {
 	return &Engine{
 		repo:       repo,
 		notifier:   notif,
@@ -40,16 +50,23 @@ func NewEngine(repo *repository.Repository, notif *notifier.Notifier) *Engine {
 }
 
 func (e *Engine) Start(ctx context.Context, checkInterval time.Duration) {
-	log.Printf("[Pinger] Engine started with check interval %v", checkInterval)
+	ctx, cancel := context.WithCancel(ctx)
+	if checkInterval <= 0 {
+		checkInterval = time.Second
+	}
+	log.Printf("[Pinger] Scheduler started with polling interval %v", checkInterval)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
 	ticker := time.NewTicker(checkInterval)
 	defer ticker.Stop()
 
-	e.runCheckCycle(ctx)
+	e.runCheckCycle(ctx, &workers)
 
 	for {
 		select {
 		case <-ticker.C:
-			e.runCheckCycle(ctx)
+			e.runCheckCycle(ctx, &workers)
 		case <-e.stopChan:
 			log.Println("[Pinger] Engine stopping...")
 			return
@@ -61,40 +78,79 @@ func (e *Engine) Start(ctx context.Context, checkInterval time.Duration) {
 }
 
 func (e *Engine) Stop() {
-	close(e.stopChan)
+	e.stopOnce.Do(func() { close(e.stopChan) })
 }
 
-func (e *Engine) runCheckCycle(ctx context.Context) {
+func (e *Engine) runCheckCycle(ctx context.Context, workers *sync.WaitGroup) {
 	websites, err := e.repo.GetActiveWebsites(ctx)
 	if err != nil {
 		log.Printf("[Pinger] Error fetching active websites: %v", err)
 		return
 	}
 
-	if len(websites) == 0 {
-		return
+	// Prefer the most overdue site when capacity is limited.
+	sort.SliceStable(websites, func(i, j int) bool {
+		return nextCheckAt(websites[i]).Before(nextCheckAt(websites[j]))
+	})
+
+	for _, site := range websites {
+		if ctx.Err() != nil {
+			return
+		}
+		if !checkDue(site, time.Now()) {
+			continue
+		}
+		if _, loaded := e.inFlight.LoadOrStore(site.ID, struct{}{}); loaded {
+			continue
+		}
+		select {
+		case e.checkSlots <- struct{}{}:
+		default:
+			e.inFlight.Delete(site.ID)
+			return
+		}
+		workers.Add(1)
+		go func(id int) {
+			defer workers.Done()
+			defer e.inFlight.Delete(id)
+			defer func() { <-e.checkSlots }()
+			// Re-read after claiming the site: a manual check may have just finished.
+			current, err := e.repo.GetWebsiteByID(ctx, id)
+			if err != nil {
+				log.Printf("[Pinger] Failed to reload website %d: %v", id, err)
+				return
+			}
+			if current != nil && checkDue(*current, time.Now()) {
+				e.checkAndSave(ctx, current)
+			}
+		}(site.ID)
 	}
+}
 
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 10)
-
-	for i := range websites {
-		w := websites[i]
-		wg.Add(1)
-		sem <- struct{}{}
-
-		go func(site repository.Website) {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			e.CheckAndSave(ctx, &site)
-		}(w)
+func checkDue(site repository.Website, now time.Time) bool {
+	if !site.IsActive {
+		return false
 	}
+	return !now.Before(nextCheckAt(site))
+}
 
-	wg.Wait()
+func nextCheckAt(site repository.Website) time.Time {
+	if site.LastCheckedAt == nil {
+		return time.Time{}
+	}
+	interval := site.IntervalSeconds
+	if interval < 10 || interval > 86400 {
+		interval = 60
+	}
+	return site.LastCheckedAt.Add(time.Duration(interval) * time.Second)
 }
 
 func (e *Engine) CheckAndSave(ctx context.Context, w *repository.Website) *CheckResult {
+	if _, loaded := e.inFlight.LoadOrStore(w.ID, struct{}{}); loaded {
+		message := "A check is already running for this website"
+		return &CheckResult{WebsiteID: w.ID, ErrorMessage: &message}
+	}
+	defer e.inFlight.Delete(w.ID)
 	select {
 	case e.checkSlots <- struct{}{}:
 		defer func() { <-e.checkSlots }()
@@ -102,6 +158,10 @@ func (e *Engine) CheckAndSave(ctx context.Context, w *repository.Website) *Check
 		message := "Check cancelled while waiting for capacity"
 		return &CheckResult{WebsiteID: w.ID, ErrorMessage: &message}
 	}
+	return e.checkAndSave(ctx, w)
+}
+
+func (e *Engine) checkAndSave(ctx context.Context, w *repository.Website) *CheckResult {
 	statusCode, responseMS, sslExpiry, pingErr := PingWebsite(ctx, w)
 
 	isSuccessful := pingErr == nil && statusCode >= 200 && statusCode < 400

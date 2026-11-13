@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -33,13 +34,16 @@ func main() {
 	if databaseURL == "" || adminUser == "" || len(adminPassword) < 16 {
 		log.Fatal("DATABASE_URL, ADMIN_USER and ADMIN_PASSWORD (at least 16 bytes) are required")
 	}
-	checkIntervalSec, _ := strconv.Atoi(getEnv("CHECK_INTERVAL_SECONDS", "30"))
+	schedulerSeconds, err := strconv.Atoi(getEnv("SCHEDULER_POLL_SECONDS", "1"))
+	if err != nil || schedulerSeconds < 1 || schedulerSeconds > 60 {
+		log.Fatal("SCHEDULER_POLL_SECONDS must be 1–60")
+	}
+	retentionDays, err := strconv.Atoi(getEnv("HISTORY_RETENTION_DAYS", "90"))
+	if err != nil || retentionDays < 0 || retentionDays > 36500 {
+		log.Fatal("HISTORY_RETENTION_DAYS must be 0–36500")
+	}
 	telegramBotToken := os.Getenv("TELEGRAM_BOT_TOKEN")
 	telegramChatID := os.Getenv("TELEGRAM_CHAT_ID")
-
-	if checkIntervalSec <= 0 {
-		checkIntervalSec = 30
-	}
 
 	// 1. Initialize Repository
 	repo, err := repository.New(databaseURL)
@@ -50,7 +54,7 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := repo.InitSchema(ctx); err != nil {
-		log.Printf("Warning: Schema initialization error: %v", err)
+		log.Fatalf("Schema initialization error: %v", err)
 	}
 	cancel()
 
@@ -67,7 +71,10 @@ func main() {
 	engineCtx, cancelEngine := context.WithCancel(context.Background())
 	defer cancelEngine()
 
-	go engine.Start(engineCtx, time.Duration(checkIntervalSec)*time.Second)
+	var background sync.WaitGroup
+	background.Add(2)
+	go func() { defer background.Done(); engine.Start(engineCtx, time.Duration(schedulerSeconds)*time.Second) }()
+	go func() { defer background.Done(); repository.RunRetention(engineCtx, repo, retentionDays) }()
 
 	// 4. Initialize HTTP API & Web Dashboard
 	apiServer := api.NewServer(repo, engine)
@@ -101,9 +108,11 @@ func main() {
 	defer shutdownCancel()
 
 	engine.Stop()
+	cancelEngine()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		log.Printf("HTTP server forced to shutdown: %v", err)
 	}
 
+	background.Wait()
 	log.Println("Uptime Monitor exited cleanly")
 }

@@ -18,6 +18,10 @@
                 <p class="text-gray-400 text-sm mt-1">Система автоматического мониторинга сервисов и SSL-сертификатов</p>
             </div>
             <div class="flex gap-3">
+                <select id="language-select" aria-label="Language / Язык" onchange="setLanguage(this.value)" class="bg-gray-800 text-gray-200 px-3 py-2 rounded-lg text-sm">
+                    <option value="en">EN</option>
+                    <option value="ru">RU</option>
+                </select>
                 <button id="refresh-button" onclick="fetchWebsites()" aria-busy="false" title="Загрузить сохранённые данные сайтов" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 disabled:opacity-50 disabled:cursor-wait">
                     <i class="fa-solid fa-rotate"></i> Обновить
                 </button>
@@ -29,6 +33,7 @@
 
         <div id="check-feedback" role="status" aria-live="polite" class="hidden mb-4 p-3 rounded-lg bg-gray-800 text-gray-100"></div>
         <div id="refresh-status" role="status" aria-live="polite" class="mb-4 text-sm text-gray-400">Данные ещё не загружены</div>
+        <p class="mb-4 text-xs text-gray-400">Uptime и средний отклик рассчитаны по сохранённой истории. Каждый сайт проверяется с индивидуальным интервалом.</p>
 
         <!-- Карточки статистики -->
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
@@ -79,7 +84,7 @@
         <div class="bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-md p-6 shadow-2xl">
             <div class="flex justify-between items-center mb-6">
                 <h3 class="text-xl font-bold text-white">Добавить новый сайт</h3>
-                <button onclick="closeModal()" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
+                <button onclick="closeModal()" aria-label="Закрыть" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
             </div>
             <form id="addSiteForm" onsubmit="submitNewSite(event)">
                 <div class="space-y-4">
@@ -118,7 +123,7 @@
                     <h3 id="logsModalTitle" class="text-xl font-bold text-white">История проверок</h3>
                     <p id="logsModalSubtitle" class="text-xs text-gray-400 mt-0.5"></p>
                 </div>
-                <button onclick="closeLogsModal()" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
+                <button onclick="closeLogsModal()" aria-label="Закрыть" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
             </div>
             <div class="max-h-96 overflow-y-auto">
                 <table class="w-full text-left border-collapse">
@@ -139,6 +144,117 @@
 
     <!-- Скрипты -->
     <script>
+        // Russian source strings are stable translation keys and the Russian dictionary.
+        const english = {
+            'Система автоматического мониторинга сервисов и SSL-сертификатов': 'Automated service and SSL certificate monitoring',
+            'Обновить': 'Refresh', 'Обновление…': 'Refreshing…',
+            'Загрузить сохранённые данные сайтов': 'Reload saved website data',
+            'Добавить сайт': 'Add website', 'Данные ещё не загружены': 'Data has not been loaded yet',
+            'Uptime и средний отклик рассчитаны по сохранённой истории. Каждый сайт проверяется с индивидуальным интервалом.': 'Uptime and average response time use retained history. Each website has its own check interval.',
+            'Всего сайтов': 'Total websites', 'Онлайн (UP)': 'Online (UP)', 'Офлайн (DOWN)': 'Offline (DOWN)',
+            'Средний Uptime': 'Average uptime', 'Ресурс / URL': 'Website / URL', 'Статус': 'Status',
+            'Отклик': 'Response time', 'SSL Сертификат': 'SSL certificate', 'Действия': 'Actions',
+            'Загрузка данных...': 'Loading data…', 'Добавить новый сайт': 'Add a new website',
+            'Название': 'Name', 'URL адрес': 'URL', 'Интервал (сек)': 'Interval (seconds)',
+            'Таймаут (сек)': 'Timeout (seconds)', 'Отмена': 'Cancel', 'Сохранить': 'Save',
+            'История проверок': 'Check history', 'Время': 'Time', 'Код': 'Code',
+            'Отклик (мс)': 'Response (ms)', 'Результат': 'Result', 'Детали': 'Details',
+            'My Service': 'My Service', 'Мой сервис': 'My service', 'Закрыть': 'Close',
+            'Проверка выполняется…': 'Checking…', 'Проверить сейчас': 'Check now',
+            'Некорректный ответ сервера': 'Invalid server response',
+            'Данные обновлены в {time}': 'Data updated at {time}',
+            'Не удалось обновить данные: {error}. Ранее загруженные данные сохранены на экране.': 'Could not refresh data: {error}. Previously loaded data remains on screen.',
+            'превышено время ожидания': 'request timed out',
+            'Нет мониторируемых сайтов. Нажмите "Добавить сайт".': 'No websites monitored. Click "Add website".',
+            'дн': 'days', 'мс': 'ms', 'История': 'History', 'Удалить': 'Delete',
+            'Ошибка добавления сайта': 'Could not add website',
+            'Ошибка сети при добавлении сайта': 'Network error while adding website',
+            'Выполняется проверка сайта…': 'Checking website…',
+            'Проверка завершена: HTTP {code}, отклик {time} {unit}.': 'Check completed: HTTP {code}, response {time} {unit}.',
+            'Проверка завершена с ошибкой: {error}.': 'Check completed with an error: {error}.',
+            'нет ответа': 'no response', 'Не удалось выполнить проверку: {error}': 'Could not run check: {error}',
+            'Вы уверены, что хотите удалить этот сайт?': 'Are you sure you want to delete this website?',
+            'Не удалось удалить сайт: {error}': 'Could not delete website: {error}',
+            'История логов: {name}': 'Check history: {name}', 'Последние 50 проверок': 'Latest 50 checks',
+            'Загрузка...': 'Loading…', 'Логи отсутствуют': 'No check history',
+            'Успешно': 'Success', 'Ошибка': 'Error', 'Ошибка загрузки логов': 'Could not load check history',
+            'Требуется авторизация': 'Authentication required', 'Слишком много запросов': 'Too many requests',
+            'A check is already running for this website': 'A check is already running for this website',
+            'Check cancelled while waiting for capacity': 'Check cancelled while waiting for capacity',
+            'Ошибка сети': 'Network error',
+        };
+        const russianOverrides = {
+            'My Service': 'Мой сервис',
+            'A check is already running for this website': 'Проверка этого сайта уже выполняется',
+            'Check cancelled while waiting for capacity': 'Проверка отменена при ожидании свободного слота',
+        };
+        let currentLanguage = 'en';
+        try {
+            const saved = localStorage.getItem('uptime-language');
+            currentLanguage = ['en', 'ru'].includes(saved) ? saved
+                : ((navigator.language || '').toLowerCase().startsWith('ru') ? 'ru' : 'en');
+        } catch (_) {
+            currentLanguage = (navigator.language || '').toLowerCase().startsWith('ru') ? 'ru' : 'en';
+        }
+        const locale = () => currentLanguage === 'ru' ? 'ru-RU' : 'en-US';
+        function t(key, values = {}) {
+            const text = currentLanguage === 'en' ? (english[key] ?? key) : (russianOverrides[key] ?? key);
+            return text.replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match);
+        }
+        function number(value, digits = 0) {
+            return new Intl.NumberFormat(locale(), {minimumFractionDigits: digits, maximumFractionDigits: digits}).format(value);
+        }
+        function errorText(err) {
+            if (err.name === 'AbortError') return t('превышено время ожидания');
+            if (err instanceof TypeError) return t('Ошибка сети');
+            if (err.message === 'HTTP 401') return t('Требуется авторизация');
+            if (err.message === 'HTTP 429') return t('Слишком много запросов');
+            return t(err.message);
+        }
+        // Capture static text nodes once. Never scan user names, URLs or API details.
+        const staticTranslations = [];
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.parentElement.closest('script, select')) continue;
+            const key = node.textContent.trim();
+            if (Object.hasOwn(english, key)) staticTranslations.push({node, key});
+        }
+        const translatedAttributes = [];
+        for (const element of document.querySelectorAll('[title], [placeholder], [aria-label]')) {
+            for (const attribute of ['title', 'placeholder', 'aria-label']) {
+                const key = element.getAttribute(attribute);
+                if (Object.hasOwn(english, key)) translatedAttributes.push({element, attribute, key});
+            }
+        }
+        let lastSites = null;
+        let lastRefresh = null;
+        let refreshError = null;
+        let checkMessage = null;
+        let logsState = null;
+        function renderRefreshStatus() {
+            document.getElementById('refresh-status').textContent = refreshError
+                ? t('Не удалось обновить данные: {error}. Ранее загруженные данные сохранены на экране.', {error: errorText(refreshError)})
+                : lastRefresh ? t('Данные обновлены в {time}', {time: lastRefresh.toLocaleTimeString(locale())}) : t('Данные ещё не загружены');
+        }
+        function renderRefreshButton(busy) {
+            const button = document.getElementById('refresh-button');
+            button.innerHTML = `<i class="fa-solid fa-rotate${busy ? ' fa-spin' : ''}"></i> ${t(busy ? 'Обновление…' : 'Обновить')}`;
+        }
+        function setLanguage(language) {
+            currentLanguage = language === 'ru' ? 'ru' : 'en';
+            try { localStorage.setItem('uptime-language', currentLanguage); } catch (_) {}
+            document.documentElement.lang = currentLanguage;
+            document.getElementById('language-select').value = currentLanguage;
+            for (const {node, key} of staticTranslations) node.textContent = ' ' + t(key) + ' ';
+            for (const {element, attribute, key} of translatedAttributes) element.setAttribute(attribute, t(key));
+            if (lastSites !== null) renderWebsites(lastSites);
+            renderRefreshButton(Boolean(refreshPromise));
+            renderRefreshStatus();
+            if (checkMessage) showCheckFeedback(checkMessage.key, checkMessage.values);
+            if (logsState) renderLogs();
+            updateCheckButtons();
+        }
         const pendingChecks = new Set();
         let refreshPromise = null;
 
@@ -147,16 +263,22 @@
                 const pending = pendingChecks.has(Number(button.dataset.checkId));
                 button.disabled = pending;
                 button.setAttribute('aria-busy', String(pending));
-                button.title = pending ? 'Проверка выполняется…' : 'Проверить сейчас';
+                button.title = t(pending ? 'Проверка выполняется…' : 'Проверить сейчас');
+                button.setAttribute('aria-label', button.title);
                 button.innerHTML = pending
                     ? '<i class="fa-solid fa-spinner fa-spin text-amber-400"></i>'
                     : '<i class="fa-solid fa-bolt text-amber-400"></i>';
             }
         }
 
-        function showCheckFeedback(message) {
+        function showCheckFeedback(key, values = {}) {
+            checkMessage = {key, values};
             const feedback = document.getElementById('check-feedback');
-            feedback.textContent = message;
+            const translated = {...values};
+            if (translated.error) translated.error = translated.error instanceof Error ? errorText(translated.error) : t(translated.error);
+            if (translated.time !== undefined) translated.time = number(translated.time);
+            if (translated.unit) translated.unit = t(translated.unit);
+            feedback.textContent = t(key, translated);
             feedback.classList.remove('hidden');
         }
 
@@ -166,7 +288,7 @@
             const status = document.getElementById('refresh-status');
             button.disabled = true;
             button.setAttribute('aria-busy', 'true');
-            button.innerHTML = '<i class="fa-solid fa-rotate fa-spin"></i> Обновление…';
+            renderRefreshButton(true);
 
             refreshPromise = (async () => {
                 const controller = new AbortController();
@@ -177,21 +299,23 @@
                     const data = await res.json();
                     if (!Array.isArray(data)) throw new Error('Некорректный ответ сервера');
                     renderWebsites(data);
-                    status.textContent = 'Данные обновлены в ' + new Date().toLocaleTimeString();
+                    lastSites = data;
+                    lastRefresh = new Date();
+                    refreshError = null;
+                    renderRefreshStatus();
                     status.classList.remove('text-rose-400');
                     status.classList.add('text-gray-400');
                 } catch (err) {
                     console.error("Failed to fetch websites:", err);
-                    status.textContent = 'Не удалось обновить данные: ' +
-                        (err.name === 'AbortError' ? 'превышено время ожидания' : err.message) +
-                        '. Ранее загруженные данные сохранены на экране.';
+                    refreshError = err;
+                    renderRefreshStatus();
                     status.classList.remove('text-gray-400');
                     status.classList.add('text-rose-400');
                 } finally {
                     clearTimeout(timeout);
                     button.disabled = false;
                     button.setAttribute('aria-busy', 'false');
-                    button.innerHTML = '<i class="fa-solid fa-rotate"></i> Обновить';
+                    renderRefreshButton(false);
                     refreshPromise = null;
                 }
             })();
@@ -201,7 +325,7 @@
         function renderWebsites(sites) {
             const tbody = document.getElementById('websites-tbody');
             if (!sites || sites.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-gray-500">Нет мониторируемых сайтов. Нажмите "Добавить сайт".</td></tr>';
+                tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-gray-500">${escapeHtml(t('Нет мониторируемых сайтов. Нажмите "Добавить сайт".'))}</td></tr>`;
                 document.getElementById('total-sites').innerText = 0;
                 document.getElementById('online-sites').innerText = 0;
                 document.getElementById('offline-sites').innerText = 0;
@@ -227,7 +351,7 @@
                     const exp = new Date(s.ssl_expires_at);
                     const days = Math.round((exp - new Date()) / (1000 * 60 * 60 * 24));
                     const badgeClass = days > 14 ? 'text-gray-300' : 'text-amber-400 font-semibold';
-                    sslBadge = `<span class="${badgeClass} text-xs flex items-center gap-1"><i class="fa-solid fa-lock text-emerald-400 text-[10px]"></i> ${exp.toLocaleDateString()} (${days} дн)</span>`;
+                    sslBadge = `<span class="${badgeClass} text-xs flex items-center gap-1"><i class="fa-solid fa-lock text-emerald-400 text-[10px]"></i> ${exp.toLocaleDateString(locale())} (${number(days)} ${t('дн')})</span>`;
                 }
 
                 const avgResponse = s.stats ? Math.round(s.stats.avg_response_ms) : 0;
@@ -241,18 +365,18 @@
                             </a>
                         </td>
                         <td class="py-4 px-6">${statusBadge}</td>
-                        <td class="py-4 px-6 font-semibold ${uptime >= 99 ? 'text-emerald-400' : 'text-amber-400'}">${uptime.toFixed(1)}%</td>
-                        <td class="py-4 px-6 text-gray-300 font-mono">${avgResponse} ms</td>
+                        <td class="py-4 px-6 font-semibold ${uptime >= 99 ? 'text-emerald-400' : 'text-amber-400'}">${number(uptime, 1)}%</td>
+                        <td class="py-4 px-6 text-gray-300 font-mono">${number(avgResponse)} ${t('мс')}</td>
                         <td class="py-4 px-6">${sslBadge}</td>
                         <td class="py-4 px-6 text-right">
                             <div class="flex justify-end gap-2">
                                 <button data-check-id="${s.id}" onclick="triggerCheck(${s.id})" title="Проверить сейчас" aria-label="Проверить сейчас" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition disabled:opacity-50 disabled:cursor-wait">
                                     <i class="fa-solid fa-bolt text-amber-400"></i>
                                 </button>
-                                <button data-logs-id="${s.id}" title="История" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition">
+                                <button data-logs-id="${s.id}" title="${t('История')}" aria-label="${t('История')}" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition">
                                     <i class="fa-solid fa-chart-line text-indigo-400"></i>
                                 </button>
-                                <button onclick="deleteSite(${s.id})" title="Удалить" class="p-2 bg-gray-700 hover:bg-rose-900/40 hover:text-rose-400 rounded-lg text-gray-400 transition">
+                                <button onclick="deleteSite(${s.id})" title="${t('Удалить')}" aria-label="${t('Удалить')}" class="p-2 bg-gray-700 hover:bg-rose-900/40 hover:text-rose-400 rounded-lg text-gray-400 transition">
                                     <i class="fa-solid fa-trash"></i>
                                 </button>
                             </div>
@@ -266,10 +390,10 @@
 				button.addEventListener('click', () => openLogsModal(site.id, site.name));
 			}
 
-            document.getElementById('total-sites').innerText = sites.length;
-            document.getElementById('online-sites').innerText = online;
-            document.getElementById('offline-sites').innerText = sites.length - online;
-            document.getElementById('avg-uptime').innerText = (totalUptime / sites.length).toFixed(1) + '%';
+            document.getElementById('total-sites').innerText = number(sites.length);
+            document.getElementById('online-sites').innerText = number(online);
+            document.getElementById('offline-sites').innerText = number(sites.length - online);
+            document.getElementById('avg-uptime').innerText = number(totalUptime / sites.length, 1) + '%';
         }
 
         async function submitNewSite(e) {
@@ -293,11 +417,11 @@
                     closeModal();
                     fetchWebsites();
                 } else {
-                    alert("Ошибка добавления сайта");
+                    alert(t('Ошибка добавления сайта') + ': ' + errorText(new Error('HTTP ' + res.status)));
                 }
             } catch (err) {
                 console.error("Failed to add site:", err);
-                alert("Ошибка сети при добавлении сайта");
+                alert(t('Ошибка сети при добавлении сайта'));
             }
         }
 
@@ -310,15 +434,17 @@
                 const res = await fetch('/api/v1/websites/' + id + '/check', { method: 'POST', headers: {'X-Requested-With': 'UptimeMonitor'} });
                 const result = await res.json();
                 if (!res.ok) {
-                    throw new Error(result.error || 'HTTP ' + res.status);
+                    throw new Error([401, 429].includes(res.status) ? 'HTTP ' + res.status : result.error || 'HTTP ' + res.status);
                 }
-                showCheckFeedback(result.IsSuccessful
-                    ? `Проверка завершена: HTTP ${result.StatusCode}, отклик ${result.ResponseTimeMS} мс.`
-                    : `Проверка завершена с ошибкой: ${result.ErrorMessage || ('HTTP ' + (result.StatusCode || 'нет ответа'))}.`);
+                if (result.IsSuccessful) {
+                    showCheckFeedback('Проверка завершена: HTTP {code}, отклик {time} {unit}.', {code: result.StatusCode, time: result.ResponseTimeMS, unit: 'мс'});
+                } else {
+                    showCheckFeedback('Проверка завершена с ошибкой: {error}.', {error: result.ErrorMessage || (result.StatusCode ? 'HTTP ' + result.StatusCode : 'нет ответа')});
+                }
                 await fetchWebsites();
             } catch (err) {
                 console.error("Failed to trigger check:", err);
-                showCheckFeedback('Не удалось выполнить проверку: ' + err.message);
+                showCheckFeedback('Не удалось выполнить проверку: {error}', {error: err});
             } finally {
                 pendingChecks.delete(id);
                 updateCheckButtons();
@@ -326,46 +452,54 @@
         }
 
         async function deleteSite(id) {
-            if (confirm("Вы уверены, что хотите удалить этот сайт?")) {
+            if (confirm(t('Вы уверены, что хотите удалить этот сайт?'))) {
                 try {
-                    await fetch('/api/v1/websites/' + id, { method: 'DELETE', headers: {'X-Requested-With': 'UptimeMonitor'} });
+                    const res = await fetch('/api/v1/websites/' + id, { method: 'DELETE', headers: {'X-Requested-With': 'UptimeMonitor'} });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
                     fetchWebsites();
                 } catch (err) {
                     console.error("Failed to delete site:", err);
+                    alert(t('Не удалось удалить сайт: {error}', {error: errorText(err)}));
                 }
             }
         }
 
         async function openLogsModal(id, name) {
-            document.getElementById('logsModalTitle').innerText = 'История логов: ' + name;
-            document.getElementById('logsModalSubtitle').innerText = 'Последние 50 проверок';
+            const state = {id, name, logs: null, error: false};
+            logsState = state;
             document.getElementById('logsModal').classList.remove('hidden');
-
-            const tbody = document.getElementById('logs-tbody');
-            tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-gray-400">Загрузка...</td></tr>';
-
+            renderLogs();
             try {
                 const res = await fetch('/api/v1/websites/' + id + '/logs');
+                if (!res.ok) throw new Error('HTTP ' + res.status);
                 const logs = await res.json();
+                if (logs !== null && !Array.isArray(logs)) throw new Error('Invalid history response');
+                state.logs = logs || [];
+            } catch (err) {
+                console.error("Failed to fetch logs:", err);
+                state.error = true;
+            }
+            if (logsState === state) renderLogs();
+        }
 
-                if (!logs || logs.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-gray-500">Логи отсутствуют</td></tr>';
-                    return;
-                }
-
-                tbody.innerHTML = logs.map(l => `
+        function renderLogs() {
+            document.getElementById('logsModalTitle').textContent = t('История логов: {name}', {name: logsState.name});
+            document.getElementById('logsModalSubtitle').textContent = t('Последние 50 проверок');
+            const tbody = document.getElementById('logs-tbody');
+            const message = logsState.error ? 'Ошибка загрузки логов' : logsState.logs === null ? 'Загрузка...' : logsState.logs.length === 0 ? 'Логи отсутствуют' : null;
+            if (message) {
+                tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-center text-gray-400">${t(message)}</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = logsState.logs.map(l => `
                     <tr class="hover:bg-gray-700/30">
-                        <td class="py-2.5 px-4 text-gray-400">${new Date(l.checked_at).toLocaleString()}</td>
+                        <td class="py-2.5 px-4 text-gray-400">${new Date(l.checked_at).toLocaleString(locale())}</td>
                         <td class="py-2.5 px-4 font-bold ${l.is_successful ? 'text-emerald-400' : 'text-rose-400'}">${l.status_code || 'ERR'}</td>
-                        <td class="py-2.5 px-4 text-gray-300">${l.response_time_ms} ms</td>
-                        <td class="py-2.5 px-4">${l.is_successful ? '<span class="text-emerald-400">Успешно</span>' : '<span class="text-rose-400">Ошибка</span>'}</td>
+                        <td class="py-2.5 px-4 text-gray-300">${number(l.response_time_ms)} ${t('мс')}</td>
+                        <td class="py-2.5 px-4"><span class="${l.is_successful ? 'text-emerald-400' : 'text-rose-400'}">${t(l.is_successful ? 'Успешно' : 'Ошибка')}</span></td>
                         <td class="py-2.5 px-4 text-gray-400 truncate max-w-xs">${escapeHtml(l.error_message || '-')}</td>
                     </tr>
                 `).join('');
-            } catch (err) {
-                console.error("Failed to fetch logs:", err);
-                tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-rose-400">Ошибка загрузки логов</td></tr>';
-            }
         }
 
         function closeLogsModal() {
@@ -399,6 +533,7 @@
             return '#';
         }
 
+        setLanguage(currentLanguage);
         fetchWebsites();
         setInterval(fetchWebsites, 15000);
     </script>
