@@ -470,6 +470,45 @@ function createPage(language, saved, blockedStorage = false) {
     modals.fireTimer(160);
     assert.equal(modals.element('logsModal').open, false);
     assert.equal(modals.context.document.body.style.overflow, '');
+    for (const mode of ['add', 'register', 'login']) {
+        const forms = createPage('en-US', null);
+        const id = mode === 'add' ? 'addModal' : 'authModal';
+        assert.match(html, new RegExp(`<dialog id="${id}"[^>]*onpointerdown="startDialogOutsidePress\\(event\\)"[^>]*onpointerup="finishDialogOutsidePress\\(event\\)"[^>]*onpointercancel="dialogOutsidePress = null"`));
+        forms.run('accountState = {user: {guest: true}, import_available: false}');
+        forms.element('form-opener').focus();
+        forms.run(mode === 'add' ? 'openModal()' : `openAuth('${mode}')`);
+        forms.element('auth-password').value = 'secret-password';
+        forms.context.outsideEvent = {target: forms.element(id), currentTarget: forms.element(id), button: 0, isPrimary: true, pointerId: 12};
+        forms.context.insideEvent = {...forms.context.outsideEvent, target: forms.element(mode === 'add' ? 'siteName' : 'auth-email')};
+        for (const gesture of [
+            'startDialogOutsidePress(insideEvent); finishDialogOutsidePress(insideEvent)',
+            'startDialogOutsidePress(insideEvent); finishDialogOutsidePress(outsideEvent)',
+            'startDialogOutsidePress(outsideEvent); finishDialogOutsidePress(insideEvent)',
+            'startDialogOutsidePress(outsideEvent); dialogOutsidePress = null; finishDialogOutsidePress(outsideEvent)',
+            'startDialogOutsidePress({...outsideEvent, button: 2}); finishDialogOutsidePress(outsideEvent)',
+            'startDialogOutsidePress({...outsideEvent, isPrimary: false}); finishDialogOutsidePress(outsideEvent)',
+            'startDialogOutsidePress(outsideEvent); finishDialogOutsidePress({...outsideEvent, pointerId: 13})',
+        ]) {
+            forms.run(gesture);
+            assert.equal(forms.element(id).classList.contains('modal-closing'), false, `${mode}: invalid outside gesture must not close`);
+        }
+        const pending = mode === 'add' ? 'addingSite' : 'authPending';
+        forms.run(`${pending} = true; startDialogOutsidePress(outsideEvent); finishDialogOutsidePress(outsideEvent)`);
+        assert.equal(forms.element(id).classList.contains('modal-closing'), false, `${mode}: pending form cannot close`);
+        forms.run(`${pending} = false; startDialogOutsidePress(outsideEvent); finishDialogOutsidePress(outsideEvent)`);
+        assert.equal(forms.element(id).classList.contains('modal-closing'), true, `${mode}: outside click starts closing animation`);
+        if (mode !== 'add') assert.equal(forms.element('auth-password').value, '', 'closing auth clears password');
+        forms.fireTimer(160);
+        assert.equal(forms.element(id).open, false);
+        assert.equal(forms.context.document.body.style.overflow, '');
+        assert.equal(forms.context.document.activeElement.id, 'form-opener');
+        forms.context.window.matchMedia = () => ({matches: true});
+        forms.run(mode === 'add' ? 'openModal()' : `openAuth('${mode}')`);
+        forms.run('finishDialogOutsidePress(outsideEvent)');
+        assert.equal(forms.element(id).open, true, 'reopening clears outside press state');
+        forms.run('startDialogOutsidePress(outsideEvent); finishDialogOutsidePress(outsideEvent)');
+        assert.equal(forms.element(id).open, false, 'reduced motion closes immediately');
+    }
     const pulses = createPage('en-US', null);
     const checkedSite = time => ({id: 1, is_active: true, last_status_code: 200, last_checked_at: time});
     async function loadPulseSites(sites) {
@@ -594,8 +633,12 @@ function createPage(language, saved, blockedStorage = false) {
     auth.run("authMode='register'; authError=new Error('Could not create account. Please try again later.'); renderAccount()");
     assert.equal(auth.element('auth-switch-login').hidden, true);
     assert.equal(auth.element('auth-error').textContent, 'Не удалось создать аккаунт. Попробуйте позже.');
-    assert.match(styles, /#account-login:active:not\(:disabled\), #account-register:active:not\(:disabled\) \{ transform: scale\(0\.98\)/);
-    assert.match(styles, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*#account-login, #account-register \{ transform: none !important;/);
+    assert.match(styles, /#account-login:active:not\(:disabled\), #account-register:active:not\(:disabled\), #account-import:active:not\(:disabled\), #account-logout:active:not\(:disabled\) \{ transform: scale\(0\.98\)/);
+    assert.match(styles, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*#account-login, #account-register, #account-import, #account-logout \{ transform: none !important;/);
+    for (const id of ['account-import', 'account-logout']) {
+        assert.match(styles, new RegExp(`#${id}:hover:not\\(:disabled\\) \\{[^}]*transform: translateY\\(-2px\\)`));
+        assert.match(styles, new RegExp(`#${id}:focus-visible:not\\(:disabled\\) \\{[^}]*box-shadow:`));
+    }
     auth.run('accountState = {user: {guest: false, email: "<img onerror=bad()>"}, import_available: true}; renderAccount()');
     assert.equal(auth.element('account-login').hidden, true);
     assert.equal(auth.element('account-logout').hidden, false);
