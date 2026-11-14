@@ -49,19 +49,19 @@
             outline-offset: 2px;
         }
 
-        #account-login, #account-register {
+        #account-login, #account-register, #account-import, #account-logout {
             transition: background-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast), opacity var(--transition-fast);
         }
-        #account-login:disabled, #account-register:disabled { opacity: 0.5; cursor: wait; }
-        #account-login:focus-visible:not(:disabled) { background: #4b5563; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); }
-        #account-register:focus-visible:not(:disabled) { background: #6366f1; box-shadow: 0 8px 26px rgba(99, 102, 241, 0.4); }
+        #account-login:disabled, #account-register:disabled, #account-import:disabled, #account-logout:disabled { opacity: 0.5; cursor: wait; }
+        #account-login:focus-visible:not(:disabled), #account-logout:focus-visible:not(:disabled) { background: #4b5563; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); }
+        #account-register:focus-visible:not(:disabled), #account-import:focus-visible:not(:disabled) { background: #6366f1; box-shadow: 0 8px 26px rgba(99, 102, 241, 0.4); }
         @media (hover: hover) {
-            #account-login:hover:not(:disabled) { background: #4b5563; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); transform: translateY(-2px); }
-            #account-register:hover:not(:disabled) { background: #6366f1; box-shadow: 0 8px 26px rgba(99, 102, 241, 0.4); transform: translateY(-2px); }
+            #account-login:hover:not(:disabled), #account-logout:hover:not(:disabled) { background: #4b5563; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); transform: translateY(-2px); }
+            #account-register:hover:not(:disabled), #account-import:hover:not(:disabled) { background: #6366f1; box-shadow: 0 8px 26px rgba(99, 102, 241, 0.4); transform: translateY(-2px); }
         }
-        #account-login:active:not(:disabled), #account-register:active:not(:disabled) { transform: scale(0.98); }
+        #account-login:active:not(:disabled), #account-register:active:not(:disabled), #account-import:active:not(:disabled), #account-logout:active:not(:disabled) { transform: scale(0.98); }
         @media (prefers-reduced-motion: reduce) {
-            #account-login, #account-register { transform: none !important; }
+            #account-login, #account-register, #account-import, #account-logout { transform: none !important; }
         }
 
         #check-feedback::before { content: 'ⓘ'; margin-right: 0.5rem; }
@@ -277,7 +277,7 @@
     <div id="action-tooltip" class="action-tooltip" role="tooltip" hidden></div>
 
     <!-- Модальное окно добавления сайта -->
-    <dialog id="addModal" aria-labelledby="addModalTitle" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeModal()">
+    <dialog id="addModal" aria-labelledby="addModalTitle" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeModal()" onpointerdown="startDialogOutsidePress(event)" onpointerup="finishDialogOutsidePress(event)" onpointercancel="dialogOutsidePress = null">
         <div class="modal-panel bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-md p-6 shadow-2xl">
             <div class="flex justify-between items-center mb-6">
                 <h3 id="addModalTitle" class="text-xl font-bold text-white">Добавить новый сайт</h3>
@@ -313,7 +313,7 @@
         </div>
     </dialog>
 
-    <dialog id="authModal" aria-labelledby="auth-title" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeAuth()">
+    <dialog id="authModal" aria-labelledby="auth-title" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeAuth()" onpointerdown="startDialogOutsidePress(event)" onpointerup="finishDialogOutsidePress(event)" onpointercancel="dialogOutsidePress = null">
         <div class="modal-panel bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-md p-6 shadow-2xl">
             <h2 id="auth-title" class="text-xl font-bold mb-4">Войти</h2>
             <form id="auth-form" onsubmit="submitAuth(event)">
@@ -747,6 +747,20 @@
         let modalReturnFocus = null;
         let modalCloseTimer = null;
         let previousBodyOverflow = '';
+        let dialogOutsidePress = null;
+
+        function startDialogOutsidePress(event) {
+            dialogOutsidePress = event.currentTarget === activeDialog && event.target === event.currentTarget && event.button === 0 && event.isPrimary
+                ? {dialog: event.currentTarget, pointerId: event.pointerId} : null;
+        }
+        function finishDialogOutsidePress(event) {
+            const outside = dialogOutsidePress?.dialog === event.currentTarget && dialogOutsidePress?.pointerId === event.pointerId
+                && event.target === event.currentTarget && activeDialog === event.currentTarget;
+            dialogOutsidePress = null;
+            if (!outside) return;
+            if (activeDialog.id === 'addModal') closeModal();
+            else if (activeDialog.id === 'authModal') closeAuth();
+        }
 
         // Native modal dialogs provide focus containment and make the page inert.
         function showDialog(id, focusId) {
@@ -758,6 +772,7 @@
             previousBodyOverflow = document.body.style.overflow;
             document.body.style.overflow = 'hidden';
             activeDialog = dialog;
+            dialogOutsidePress = null;
             dialog.classList.remove('hidden');
             dialog.showModal();
             document.getElementById(focusId).focus();
@@ -766,6 +781,7 @@
         function hideDialog(id) {
             const dialog = document.getElementById(id);
             if (activeDialog !== dialog || modalCloseTimer !== null) return;
+            dialogOutsidePress = null;
             const finish = () => {
                 modalCloseTimer = null;
                 dialog.close();
