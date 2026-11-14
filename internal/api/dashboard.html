@@ -6,6 +6,153 @@
     <title>Uptime Monitor Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        /* Shared visual foundation; no changes to monitoring or refresh behavior. */
+        :root {
+            color-scheme: dark;
+            --dashboard-bg: #111827;
+            --surface-bg: rgba(31, 41, 55, 0.72);
+            --surface-border: rgba(148, 163, 184, 0.18);
+            --surface-radius: 0.875rem;
+            --surface-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.025);
+            --focus-color: #a5b4fc;
+            --transition-fast: 160ms;
+        }
+
+        body {
+            background-color: var(--dashboard-bg);
+            background-image: radial-gradient(ellipse 850px 420px at 50% 0, rgba(99, 102, 241, 0.13), transparent 75%);
+            background-repeat: no-repeat;
+        }
+
+        .dashboard-surface {
+            background-color: var(--surface-bg);
+            border: 1px solid var(--surface-border);
+            border-radius: var(--surface-radius);
+            box-shadow: var(--surface-shadow);
+        }
+
+        .metric-card { position: relative; min-width: 0; }
+        .metric-label { padding-right: 1.75rem; }
+        .metric-icon { position: absolute; top: 1.25rem; right: 1.25rem; font-size: 0.875rem; opacity: 0.8; }
+        .numeric { font-variant-numeric: tabular-nums lining-nums; }
+        .numeric-cell { text-align: right; white-space: nowrap; }
+
+        button, select, input, a, tbody tr {
+            transition-duration: var(--transition-fast);
+            transition-property: color, background-color, border-color, box-shadow, opacity;
+        }
+
+        /* Extra specificity preserves the focus ring over utility outline resets. */
+        body :is(button, select, input, a):focus-visible {
+            outline: 2px solid var(--focus-color);
+            outline-offset: 2px;
+        }
+
+        #check-feedback::before { content: 'ⓘ'; margin-right: 0.5rem; }
+        #check-feedback[data-kind="success"]::before { content: '✓'; }
+        #check-feedback[data-kind="error"]::before { content: '⚠'; }
+        .action-button {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: 0.5rem;
+            background: #374151; color: #e5e7eb;
+            transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+        }
+        .action-button:hover:not(:disabled), .action-button:focus-visible { background: #4b5563; }
+        .action-button:active:not(:disabled) { transform: scale(0.96); }
+        .action-button:disabled { opacity: 0.5; cursor: wait; }
+        .action-button-danger { color: #9ca3af; }
+        .action-button-danger:hover:not(:disabled), .action-button-danger:focus-visible {
+            background: rgba(136, 19, 55, 0.35); color: #fb7185;
+        }
+        .add-site-button:hover { box-shadow: 0 8px 26px rgba(99, 102, 241, 0.4); }
+        .add-site-button:active { transform: scale(0.98); }
+        .add-site-button { transition: background-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast); }
+        .action-tooltip {
+            position: fixed; z-index: 60; max-width: calc(100vw - 16px);
+            padding: 0.5rem 0.75rem; border: 1px solid var(--surface-border);
+            border-radius: 0.5rem; background: #111827; color: #e5e7eb;
+            font-size: 0.75rem; line-height: 1.4; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+            pointer-events: none; animation: language-appear var(--transition-fast) ease-out;
+        }
+        .action-tooltip[hidden] { display: none; }
+
+        .online-dot { position: relative; }
+        .online-dot-result::after {
+            content: ''; position: absolute; inset: -2px; border: 1px solid currentColor;
+            border-radius: 50%; pointer-events: none;
+            animation: result-ping 900ms ease-out both;
+            animation-delay: var(--result-delay, 0ms);
+        }
+        @keyframes result-ping {
+            from { opacity: 0.75; transform: scale(0.75); }
+            to { opacity: 0; transform: scale(2.5); }
+        }
+        .refresh-track { width: 8rem; height: 3px; overflow: hidden; border-radius: 999px; background: #374151; }
+        .refresh-progress { height: 100%; background: #818cf8; transform-origin: left; transition: transform 200ms linear; }
+        .refresh-icon { width: 1em; text-align: center; }
+        .refresh-loading .refresh-icon { animation: refresh-rotation 1.2s linear infinite; }
+        @keyframes refresh-rotation { to { transform: rotate(360deg); } }
+        .language-picker { position: relative; }
+        .language-trigger {
+            display: flex; align-items: center; justify-content: center; gap: 0.6rem;
+            height: 2.5rem; min-width: 4.5rem; padding: 0 0.75rem;
+            background: #1f2937; border: 1px solid var(--surface-border); border-radius: 0.5rem;
+            font-size: 0.875rem; color: #e5e7eb;
+        }
+        .language-trigger:hover, .language-trigger[aria-expanded="true"] { background: #374151; }
+        .language-chevron { font-size: 0.625rem; transition: transform var(--transition-fast); }
+        .language-trigger[aria-expanded="true"] .language-chevron { transform: rotate(180deg); }
+        .language-menu {
+            position: absolute; top: calc(100% + 0.5rem); right: 0; z-index: 50;
+            width: 11rem; max-width: calc(100vw - 2rem); padding: 0.375rem;
+            background: rgba(24, 32, 49, 0.97); border: 1px solid var(--surface-border);
+            border-radius: 0.75rem; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+            -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+            animation: language-appear var(--transition-fast) ease-out;
+        }
+        .language-menu[hidden] { display: none; }
+        .language-option {
+            display: flex; align-items: center; gap: 0.625rem; width: 100%;
+            padding: 0.625rem; border-radius: 0.5rem; text-align: left; font-size: 0.875rem;
+            color: #d1d5db;
+        }
+        .language-option:hover, .language-option:focus-visible { background: rgba(99, 102, 241, 0.16); }
+        .language-option[aria-checked="true"] { color: #c7d2fe; }
+        .language-check { margin-left: auto; font-size: 0.75rem; visibility: hidden; }
+        .language-option[aria-checked="true"] .language-check { visibility: visible; }
+        @keyframes language-appear { from { opacity: 0; } to { opacity: 1; } }
+
+        .history-chart { margin-bottom: 1rem; padding: 0.75rem; border: 1px solid var(--surface-border); border-radius: 0.75rem; background: rgba(17, 24, 39, 0.45); }
+        .history-chart svg { display: block; width: 100%; height: auto; min-height: 160px; }
+        .chart-point { cursor: pointer; outline: none; }
+        .chart-point:hover .chart-marker, .chart-point:focus-visible .chart-marker, .chart-point[aria-pressed="true"] .chart-marker { stroke: #fff; stroke-width: 2.5; }
+        .chart-point:focus-visible .chart-hit { stroke: #a5b4fc; stroke-width: 2; }
+        .chart-detail { min-height: 3rem; overflow-wrap: anywhere; }
+
+        dialog.modal-shell {
+            margin: 0; width: 100%; max-width: none; height: 100%; max-height: none;
+            border: 0; color: inherit; background: transparent; overflow-y: auto;
+        }
+        dialog.modal-shell:not([open]) { display: none; }
+        .modal-panel { max-height: calc(100dvh - 2rem); overflow-y: auto; margin: auto; }
+        dialog.modal-shell[open] .modal-panel { animation: modal-enter 160ms ease-out; }
+        dialog.modal-shell::backdrop { background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(6px); animation: language-appear 160ms ease-out; }
+        dialog.modal-shell.modal-closing .modal-panel { animation: modal-leave 160ms ease-in forwards; }
+        dialog.modal-shell.modal-closing::backdrop { animation: backdrop-leave 160ms ease-in forwards; }
+        @keyframes modal-enter { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
+        @keyframes modal-leave { to { opacity: 0; transform: scale(0.97); } }
+        @keyframes backdrop-leave { to { background: transparent; backdrop-filter: blur(0); } }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation: none !important;
+                transition: none !important;
+                scroll-behavior: auto !important;
+            }
+            .online-dot-result::after { display: none; }
+        }
+    </style>
 </head>
 <body class="bg-gray-900 text-gray-100 min-h-screen font-sans">
     <div class="max-w-7xl mx-auto px-4 py-8">
@@ -17,58 +164,78 @@
                 </h1>
                 <p class="text-gray-400 text-sm mt-1">Система автоматического мониторинга сервисов и SSL-сертификатов</p>
             </div>
-            <div class="flex gap-3">
-                <select id="language-select" aria-label="Language / Язык" onchange="setLanguage(this.value)" class="bg-gray-800 text-gray-200 px-3 py-2 rounded-lg text-sm">
-                    <option value="en">EN</option>
-                    <option value="ru">RU</option>
-                </select>
-                <button id="refresh-button" onclick="fetchWebsites()" aria-busy="false" title="Загрузить сохранённые данные сайтов" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 disabled:opacity-50 disabled:cursor-wait">
-                    <i class="fa-solid fa-rotate"></i> Обновить
+            <div class="flex flex-wrap justify-center gap-3">
+                <div id="language-picker" class="language-picker" onkeydown="handleLanguageKeydown(event)">
+                    <button id="language-button" type="button" class="language-trigger" aria-label="Language / Язык" aria-haspopup="menu" aria-expanded="false" aria-controls="language-menu" onclick="toggleLanguageMenu()">
+                        <span id="language-label">RU</span><i aria-hidden="true" class="fa-solid fa-chevron-down language-chevron"></i>
+                    </button>
+                    <div id="language-menu" class="language-menu" role="menu" aria-labelledby="language-button" hidden>
+                        <button id="language-en" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" class="language-option" onclick="selectLanguage('en')">
+                            <span>EN</span><span lang="en">English</span><i aria-hidden="true" class="fa-solid fa-check language-check"></i>
+                        </button>
+                        <button id="language-ru" type="button" role="menuitemradio" aria-checked="true" tabindex="-1" class="language-option" onclick="selectLanguage('ru')">
+                            <span>RU</span><span lang="ru">Русский</span><i aria-hidden="true" class="fa-solid fa-check language-check"></i>
+                        </button>
+                    </div>
+                </div>
+                <button id="refresh-button" onclick="fetchWebsites()" aria-busy="false" title="Загрузить сохранённые данные сайтов" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 disabled:cursor-wait">
+                    <i id="refresh-icon" aria-hidden="true" class="fa-solid fa-rotate refresh-icon"></i><span id="refresh-label">Обновить</span>
                 </button>
-                <button onclick="openModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 shadow-lg shadow-indigo-600/30">
+                <button onclick="openModal()" class="add-site-button bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 shadow-lg shadow-indigo-600/30">
                     <i class="fa-solid fa-plus"></i> Добавить сайт
                 </button>
             </div>
         </div>
 
         <div id="check-feedback" role="status" aria-live="polite" class="hidden mb-4 p-3 rounded-lg bg-gray-800 text-gray-100"></div>
-        <div id="refresh-status" role="status" aria-live="polite" class="mb-4 text-sm text-gray-400">Данные ещё не загружены</div>
+        <div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div id="refresh-status" role="status" aria-live="polite" class="text-sm text-gray-400">Данные ещё не загружены</div>
+            <div class="flex items-center gap-2 text-xs text-gray-400">
+                <span id="refresh-countdown" class="numeric" aria-live="off"></span>
+                <div class="refresh-track" aria-hidden="true"><div id="refresh-progress" class="refresh-progress"></div></div>
+            </div>
+        </div>
         <p class="mb-4 text-xs text-gray-400">Uptime и средний отклик рассчитаны по сохранённой истории. Каждый сайт проверяется с индивидуальным интервалом.</p>
 
         <!-- Карточки статистики -->
-        <div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
-            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
-                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Всего сайтов</div>
-                <div id="total-sites" class="text-3xl font-bold mt-2 text-white">0</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
+            <div class="dashboard-surface metric-card p-5">
+                <i aria-hidden="true" class="metric-icon fa-solid fa-globe text-indigo-400"></i>
+                <div class="metric-label text-gray-400 text-xs font-semibold uppercase tracking-wider">Всего сайтов</div>
+                <div id="total-sites" class="numeric text-3xl font-bold mt-2 text-white">0</div>
             </div>
-            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
-                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Онлайн (UP)</div>
-                <div id="online-sites" class="text-3xl font-bold mt-2 text-emerald-400">0</div>
+            <div class="dashboard-surface metric-card p-5">
+                <i aria-hidden="true" class="metric-icon fa-solid fa-circle-check text-emerald-400"></i>
+                <div class="metric-label text-gray-400 text-xs font-semibold uppercase tracking-wider">Онлайн (UP)</div>
+                <div id="online-sites" class="numeric text-3xl font-bold mt-2 text-emerald-400">0</div>
             </div>
-            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
-                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Офлайн (DOWN)</div>
-                <div id="offline-sites" class="text-3xl font-bold mt-2 text-rose-400">0</div>
+            <div class="dashboard-surface metric-card p-5">
+                <i aria-hidden="true" class="metric-icon fa-solid fa-circle-xmark text-rose-400"></i>
+                <div class="metric-label text-gray-400 text-xs font-semibold uppercase tracking-wider">Офлайн (DOWN)</div>
+                <div id="offline-sites" class="numeric text-3xl font-bold mt-2 text-rose-400">0</div>
             </div>
-            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
-                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">На паузе</div>
-                <div id="paused-sites" class="text-3xl font-bold mt-2 text-gray-300">0</div>
+            <div class="dashboard-surface metric-card p-5">
+                <i aria-hidden="true" class="metric-icon fa-solid fa-circle-pause text-gray-300"></i>
+                <div class="metric-label text-gray-400 text-xs font-semibold uppercase tracking-wider">На паузе</div>
+                <div id="paused-sites" class="numeric text-3xl font-bold mt-2 text-gray-300">0</div>
             </div>
-            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
-                <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">Средний Uptime</div>
-                <div id="avg-uptime" class="text-3xl font-bold mt-2 text-indigo-400">100%</div>
+            <div class="dashboard-surface metric-card p-5">
+                <i aria-hidden="true" class="metric-icon fa-solid fa-chart-line text-indigo-400"></i>
+                <div class="metric-label text-gray-400 text-xs font-semibold uppercase tracking-wider">Средний Uptime</div>
+                <div id="avg-uptime" class="numeric text-3xl font-bold mt-2 text-indigo-400">—</div>
             </div>
         </div>
 
         <!-- Основная таблица сайтов -->
-        <div class="bg-gray-800/50 border border-gray-700/50 rounded-xl overflow-hidden shadow-xl">
+        <div class="dashboard-surface overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="w-full text-left border-collapse">
                     <thead>
                         <tr class="bg-gray-800/80 text-gray-400 text-xs font-semibold uppercase tracking-wider border-b border-gray-700">
                             <th class="py-4 px-6">Ресурс / URL</th>
                             <th class="py-4 px-6">Статус</th>
-                            <th class="py-4 px-6">Uptime %</th>
-                            <th class="py-4 px-6">Отклик</th>
+                            <th class="numeric-cell py-4 px-6">Uptime %</th>
+                            <th class="numeric-cell py-4 px-6">Отклик</th>
                             <th class="py-4 px-6">SSL Сертификат</th>
                             <th class="py-4 px-6 text-right">Действия</th>
                         </tr>
@@ -83,59 +250,68 @@
         </div>
     </div>
 
+    <div id="action-tooltip" class="action-tooltip" role="tooltip" hidden></div>
+
     <!-- Модальное окно добавления сайта -->
-    <div id="addModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-        <div class="bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+    <dialog id="addModal" aria-labelledby="addModalTitle" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeModal()">
+        <div class="modal-panel bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-md p-6 shadow-2xl">
             <div class="flex justify-between items-center mb-6">
-                <h3 class="text-xl font-bold text-white">Добавить новый сайт</h3>
-                <button onclick="closeModal()" aria-label="Закрыть" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
+                <h3 id="addModalTitle" class="text-xl font-bold text-white">Добавить новый сайт</h3>
+                <button id="add-close" onclick="closeModal()" aria-label="Закрыть" class="text-gray-400 hover:text-gray-200 text-lg disabled:opacity-50">&times;</button>
             </div>
             <form id="addSiteForm" onsubmit="submitNewSite(event)">
                 <div class="space-y-4">
                     <div>
-                        <label class="block text-xs font-semibold text-gray-400 uppercase mb-1">Название</label>
+                        <label for="siteName" class="block text-xs font-semibold text-gray-400 uppercase mb-1">Название</label>
                         <input type="text" id="siteName" required placeholder="My Service" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
                     </div>
                     <div>
-                        <label class="block text-xs font-semibold text-gray-400 uppercase mb-1">URL адрес</label>
+                        <label for="siteUrl" class="block text-xs font-semibold text-gray-400 uppercase mb-1">URL адрес</label>
                         <input type="url" id="siteUrl" required placeholder="https://example.com" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
                     </div>
                     <div class="grid grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-xs font-semibold text-gray-400 uppercase mb-1">Интервал (сек)</label>
+                            <label for="siteInterval" class="block text-xs font-semibold text-gray-400 uppercase mb-1">Интервал (сек)</label>
                             <input type="number" id="siteInterval" value="60" min="10" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
                         </div>
                         <div>
-                            <label class="block text-xs font-semibold text-gray-400 uppercase mb-1">Таймаут (сек)</label>
+                            <label for="siteTimeout" class="block text-xs font-semibold text-gray-400 uppercase mb-1">Таймаут (сек)</label>
                             <input type="number" id="siteTimeout" value="5" min="1" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
                         </div>
                     </div>
                 </div>
+                <p id="add-error" role="alert" class="hidden mt-4 text-sm text-rose-400"></p>
                 <div class="mt-6 flex justify-end gap-3">
-                    <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg text-gray-400 hover:text-white text-sm">Отмена</button>
-                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2 rounded-lg text-sm font-medium transition">Сохранить</button>
+                    <button id="add-cancel" type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg text-gray-400 hover:text-white text-sm disabled:opacity-50">Отмена</button>
+                    <button id="add-submit" type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2 rounded-lg text-sm font-medium transition disabled:opacity-50"><i id="add-spinner" aria-hidden="true" class="hidden fa-solid fa-spinner fa-spin mr-2"></i><span id="add-label">Сохранить</span></button>
                 </div>
             </form>
         </div>
-    </div>
+    </dialog>
 
     <!-- Модальное окно истории проверок (логов) -->
-    <div id="logsModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-        <div class="bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-3xl p-6 shadow-2xl">
+    <dialog id="logsModal" aria-labelledby="logsModalTitle" aria-describedby="logsModalSubtitle" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeLogsModal()" onpointerdown="startLogsOutsidePress(event)" onpointerup="finishLogsOutsidePress(event)" onpointercancel="logsOutsidePointer = null">
+        <div class="modal-panel bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-3xl p-6 shadow-2xl">
             <div class="flex justify-between items-center mb-6">
                 <div>
                     <h3 id="logsModalTitle" class="text-xl font-bold text-white">История проверок</h3>
                     <p id="logsModalSubtitle" class="text-xs text-gray-400 mt-0.5"></p>
                 </div>
-                <button onclick="closeLogsModal()" aria-label="Закрыть" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
+                <button id="logs-close" onclick="closeLogsModal()" aria-label="Закрыть" class="text-gray-400 hover:text-gray-200 text-lg">&times;</button>
             </div>
-            <div class="max-h-96 overflow-y-auto">
+            <section class="history-chart" aria-labelledby="history-chart-title">
+                <h4 id="history-chart-title" class="text-sm font-semibold text-gray-200 mb-2">Время отклика</h4>
+                <p id="history-chart-note" class="text-xs text-gray-400 mb-2">Линия — успешные проверки. Крестики внизу — ошибки, не 0 мс.</p>
+                <div id="history-chart"></div>
+                <p id="history-chart-detail" role="status" aria-live="polite" class="chart-detail numeric text-xs text-gray-300 mt-2"></p>
+            </section>
+            <div class="max-h-96 overflow-auto">
                 <table class="w-full text-left border-collapse">
                     <thead class="sticky top-0 bg-gray-800 border-b border-gray-700 text-gray-400 text-xs font-semibold uppercase">
                         <tr>
                             <th class="py-3 px-4">Время</th>
                             <th class="py-3 px-4">Код</th>
-                            <th class="py-3 px-4">Отклик (мс)</th>
+                            <th class="numeric-cell py-3 px-4">Отклик (мс)</th>
                             <th class="py-3 px-4">Результат</th>
                             <th class="py-3 px-4">Детали</th>
                         </tr>
@@ -144,12 +320,34 @@
                 </table>
             </div>
         </div>
-    </div>
+    </dialog>
+
+    <dialog id="deleteModal" aria-labelledby="deleteModalTitle" aria-describedby="delete-description" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeDeleteModal()">
+        <div class="modal-panel bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+            <h3 id="deleteModalTitle" class="text-xl font-bold text-white">Удалить сайт?</h3>
+            <p id="delete-description" class="mt-4 text-sm text-gray-300 break-words"></p>
+            <p id="delete-error" role="alert" class="hidden mt-4 text-sm text-rose-400"></p>
+            <div class="mt-6 flex justify-end gap-3">
+                <button id="delete-cancel" type="button" onclick="closeDeleteModal()" class="px-4 py-2 rounded-lg text-gray-300 disabled:opacity-50">Отмена</button>
+                <button id="delete-confirm" type="button" onclick="confirmDeleteSite()" class="px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 text-white disabled:opacity-50"></button>
+            </div>
+        </div>
+    </dialog>
 
     <!-- Скрипты -->
     <script>
         // Russian source strings are stable translation keys and the Russian dictionary.
         const english = {
+            'Удалить сайт?': 'Delete website?',
+            'Время отклика': 'Response time',
+            'Линия — успешные проверки. Крестики внизу — ошибки, не 0 мс.': 'Line: successful checks. Crosses below: failures, not 0 ms.',
+            'График последних проверок': 'Recent checks chart',
+            'Выберите точку мышью, касанием или клавиатурой. Стрелки — переход между проверками.': 'Select a point with a mouse, touch or keyboard. Arrow keys move between checks.',
+            'Нет корректных дат для графика': 'No valid timestamps for the chart',
+            'Нет успешных проверок с данными об отклике': 'No successful checks with response-time data',
+            'Отклик недоступен': 'Response time unavailable',
+            'Проверка {time}: {result}, {response}, {code}': 'Check at {time}: {result}, {response}, {code}',
+            'Удалить «{name}»? Сайт и вся история проверок будут удалены без возможности восстановления.': 'Delete “{name}”? The website and all check history will be permanently deleted.',
             'Система автоматического мониторинга сервисов и SSL-сертификатов': 'Automated service and SSL certificate monitoring',
             'Обновить': 'Refresh', 'Обновление…': 'Refreshing…',
             'Загрузить сохранённые данные сайтов': 'Reload saved website data',
@@ -167,6 +365,9 @@
             'Проверка выполняется…': 'Checking…', 'Проверить сейчас': 'Check now',
             'Некорректный ответ сервера': 'Invalid server response',
             'Данные обновлены в {time}': 'Data updated at {time}',
+            'Следующее обновление через {seconds} с': 'Next refresh in {seconds} s',
+            'Загрузка данных…': 'Loading data…',
+            'Не удалось загрузить данные: {error}. Данных пока нет.': 'Could not load data: {error}. No data is available yet.',
             'Не удалось обновить данные: {error}. Ранее загруженные данные сохранены на экране.': 'Could not refresh data: {error}. Previously loaded data remains on screen.',
             'превышено время ожидания': 'request timed out',
             'Нет мониторируемых сайтов. Нажмите "Добавить сайт".': 'No websites monitored. Click "Add website".',
@@ -198,9 +399,18 @@
             'Возобновить': 'Resume monitoring',
             'Последняя проверка: {time}': 'Last check: {time}',
             'Проверок ещё не было': 'Not checked yet',
+            'Нет данных': 'No data',
+            'Истёк': 'Expired',
+            'Меньше суток': 'Less than a day',
             'Мониторинг приостановлен.': 'Monitoring paused.',
             'Мониторинг возобновлён.': 'Monitoring resumed.',
             'Не удалось изменить мониторинг: {error}': 'Could not change monitoring: {error}',
+            'Добавление…': 'Adding…',
+            'Не удалось добавить сайт: {error}': 'Could not add website: {error}',
+            'Сайт добавлен.': 'Website added.',
+            'Сайт удалён.': 'Website deleted.',
+            'Удаление…': 'Deleting…',
+            'Изменение мониторинга…': 'Updating monitoring…',
         });
         let currentLanguage = 'en';
         try {
@@ -246,63 +456,239 @@
         let refreshError = null;
         let checkMessage = null;
         let logsState = null;
+        const refreshInterval = 15000;
+        let nextRefreshAt = null;
         function renderRefreshStatus() {
-            document.getElementById('refresh-status').textContent = refreshError
-                ? t('Не удалось обновить данные: {error}. Ранее загруженные данные сохранены на экране.', {error: errorText(refreshError)})
-                : lastRefresh ? t('Данные обновлены в {time}', {time: lastRefresh.toLocaleTimeString(locale())}) : t('Данные ещё не загружены');
+            const updated = lastRefresh ? t('Данные обновлены в {time}', {time: lastRefresh.toLocaleTimeString(locale())}) : '';
+            const message = refreshError
+                ? t(lastRefresh ? 'Не удалось обновить данные: {error}. Ранее загруженные данные сохранены на экране.' : 'Не удалось загрузить данные: {error}. Данных пока нет.', {error: errorText(refreshError)})
+                : '';
+            document.getElementById('refresh-status').textContent = [updated, message].filter(Boolean).join(' · ') || t('Данные ещё не загружены');
+            renderRefreshCountdown();
         }
-        function renderRefreshButton(busy) {
-            const button = document.getElementById('refresh-button');
-            button.innerHTML = `<i class="fa-solid fa-rotate${busy ? ' fa-spin' : ''}"></i> ${t(busy ? 'Обновление…' : 'Обновить')}`;
+        function renderRefreshCountdown(now = Date.now()) {
+            const busy = Boolean(refreshPromise);
+            const remaining = nextRefreshAt === null ? 0 : Math.max(0, Math.min(refreshInterval, nextRefreshAt - now));
+            document.getElementById('refresh-countdown').textContent = busy ? t('Загрузка данных…')
+                : t('Следующее обновление через {seconds} с', {seconds: number(Math.ceil(remaining / 1000))});
+            document.getElementById('refresh-progress').style.transform = `scaleX(${busy ? 0 : remaining / refreshInterval})`;
         }
+        function refreshTick() {
+            if (document.hidden) return;
+            if (!refreshPromise && nextRefreshAt !== null && Date.now() >= nextRefreshAt) fetchWebsites();
+            else renderRefreshCountdown();
+        }
+        document.addEventListener('visibilitychange', refreshTick);
+        function renderRefreshButton() {
+            document.getElementById('refresh-label').textContent = t('Обновить');
+        }
+        function closeLanguageMenu(returnFocus = false) {
+            document.getElementById('language-menu').hidden = true;
+            document.getElementById('language-button').setAttribute('aria-expanded', 'false');
+            if (returnFocus) document.getElementById('language-button').focus();
+        }
+        function openLanguageMenu(language = currentLanguage) {
+            document.getElementById('language-menu').hidden = false;
+            document.getElementById('language-button').setAttribute('aria-expanded', 'true');
+            document.getElementById('language-' + language).focus();
+        }
+        function toggleLanguageMenu() {
+            if (document.getElementById('language-menu').hidden) openLanguageMenu();
+            else closeLanguageMenu(true);
+        }
+        function selectLanguage(language) {
+            setLanguage(language);
+            closeLanguageMenu(true);
+        }
+        function handleLanguageKeydown(event) {
+            const menu = document.getElementById('language-menu');
+            if (event.key === 'Escape' && !menu.hidden) {
+                event.preventDefault();
+                closeLanguageMenu(true);
+            } else if (event.key === 'Tab') {
+                closeLanguageMenu(true);
+            } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+                event.preventDefault();
+                if (menu.hidden) {
+                    openLanguageMenu(event.key === 'End' || event.key === 'ArrowUp' ? 'ru' : 'en');
+                } else {
+                    const next = event.key === 'Home' ? 'en' : event.key === 'End' ? 'ru'
+                        : document.activeElement.id === 'language-en' ? 'ru' : 'en';
+                    document.getElementById('language-' + next).focus();
+                }
+            }
+        }
+        document.addEventListener('pointerdown', event => {
+            if (!document.getElementById('language-picker').contains(event.target)) closeLanguageMenu();
+        });
+        document.addEventListener('focusin', event => {
+            if (!document.getElementById('language-picker').contains(event.target)) closeLanguageMenu();
+            queueActionTooltip(event.target.closest?.('.action-button'));
+        });
+        let tooltipButton = null;
+        let tooltipTimer = null;
+        function hideActionTooltip() {
+            clearTimeout(tooltipTimer);
+            tooltipTimer = null;
+            if (tooltipButton) tooltipButton.removeAttribute('aria-describedby');
+            tooltipButton = null;
+            document.getElementById('action-tooltip').hidden = true;
+        }
+        function queueActionTooltip(button) {
+            hideActionTooltip();
+            if (!button || button.disabled) return;
+            tooltipButton = button;
+            tooltipTimer = setTimeout(() => {
+                tooltipTimer = null;
+                if (!button.isConnected || button.disabled) { hideActionTooltip(); return; }
+                const tooltip = document.getElementById('action-tooltip');
+                tooltip.textContent = button.getAttribute('aria-label');
+                tooltip.hidden = false;
+                button.setAttribute('aria-describedby', 'action-tooltip');
+                const rect = button.getBoundingClientRect();
+                const width = tooltip.offsetWidth;
+                const height = tooltip.offsetHeight;
+                const viewport = document.documentElement;
+                tooltip.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, viewport.clientWidth - width - 8)) + 'px';
+                const top = rect.top - height - 8;
+                tooltip.style.top = Math.max(8, Math.min(top >= 8 ? top : rect.bottom + 8, viewport.clientHeight - height - 8)) + 'px';
+            }, 300);
+        }
+        document.addEventListener('pointerover', event => {
+            if (event.pointerType === 'touch') return;
+            const button = event.target.closest?.('.action-button');
+            if (button && !button.contains(event.relatedTarget)) queueActionTooltip(button);
+        });
+        document.addEventListener('pointerout', event => {
+            if (tooltipButton && tooltipButton.contains(event.target) && !tooltipButton.contains(event.relatedTarget)) hideActionTooltip();
+        });
+        document.addEventListener('focusout', hideActionTooltip);
+        document.addEventListener('scroll', hideActionTooltip, true);
+        document.addEventListener('keydown', event => { if (event.key === 'Escape') hideActionTooltip(); });
+        document.addEventListener('click', hideActionTooltip);
+        window.addEventListener('resize', hideActionTooltip);
         function setLanguage(language) {
             currentLanguage = language === 'ru' ? 'ru' : 'en';
             try { localStorage.setItem('uptime-language', currentLanguage); } catch (_) {}
             document.documentElement.lang = currentLanguage;
-            document.getElementById('language-select').value = currentLanguage;
+            document.getElementById('language-label').textContent = currentLanguage.toUpperCase();
+            for (const code of ['en', 'ru']) {
+                document.getElementById('language-' + code).setAttribute('aria-checked', String(code === currentLanguage));
+            }
             for (const {node, key} of staticTranslations) node.textContent = ' ' + t(key) + ' ';
             for (const {element, attribute, key} of translatedAttributes) element.setAttribute(attribute, t(key));
             if (lastSites !== null) renderWebsites(lastSites);
-            renderRefreshButton(Boolean(refreshPromise));
+            renderRefreshButton();
             renderRefreshStatus();
-            if (checkMessage) showCheckFeedback(checkMessage.key, checkMessage.values);
+            if (checkMessage) showCheckFeedback(checkMessage.key, checkMessage.values, checkMessage.kind);
+            renderAddState();
+            renderDeleteState();
             if (logsState) renderLogs();
             updateCheckButtons();
         }
         const pendingChecks = new Set();
+        const pendingDeletes = new Set();
+        let addingSite = false;
+        let addError = null;
+        let deleteTarget = null;
+        let deleteError = null;
+        let activeDialog = null;
+        let modalReturnFocus = null;
+        let modalCloseTimer = null;
+        let previousBodyOverflow = '';
+
+        // Native modal dialogs provide focus containment and make the page inert.
+        function showDialog(id, focusId) {
+            if (activeDialog) return false;
+            hideActionTooltip();
+            closeLanguageMenu();
+            const dialog = document.getElementById(id);
+            modalReturnFocus = document.activeElement;
+            previousBodyOverflow = document.body.style.overflow;
+            document.body.style.overflow = 'hidden';
+            activeDialog = dialog;
+            dialog.classList.remove('hidden');
+            dialog.showModal();
+            document.getElementById(focusId).focus();
+            return true;
+        }
+        function hideDialog(id) {
+            const dialog = document.getElementById(id);
+            if (activeDialog !== dialog || modalCloseTimer !== null) return;
+            const finish = () => {
+                modalCloseTimer = null;
+                dialog.close();
+                dialog.classList.remove('modal-closing');
+                dialog.classList.add('hidden');
+                activeDialog = null;
+                document.body.style.overflow = previousBodyOverflow;
+                const target = modalReturnFocus;
+                modalReturnFocus = null;
+                // Table refreshes may have replaced the original action button.
+                const replacement = target?.dataset?.logsId ? document.querySelector(`[data-logs-id="${Number(target.dataset.logsId)}"]`)
+                    : target?.dataset?.deleteId ? document.querySelector(`[data-delete-id="${Number(target.dataset.deleteId)}"]`) : null;
+                const focusTarget = target?.isConnected && !target.disabled ? target : replacement || document.getElementById('refresh-button');
+                focusTarget.focus();
+            };
+            dialog.classList.add('modal-closing');
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
+            else modalCloseTimer = setTimeout(finish, 160);
+        }
+
+        function renderDeleteState() {
+            const busy = deleteTarget !== null && pendingDeletes.has(deleteTarget.id);
+            document.getElementById('delete-cancel').disabled = busy;
+            document.getElementById('delete-confirm').disabled = busy;
+            document.getElementById('deleteModal').setAttribute('aria-busy', String(busy));
+            document.getElementById('delete-confirm').textContent = t(busy ? 'Удаление…' : 'Удалить');
+            document.getElementById('delete-description').textContent = deleteTarget
+                ? t('Удалить «{name}»? Сайт и вся история проверок будут удалены без возможности восстановления.', {name: deleteTarget.name}) : '';
+            const error = document.getElementById('delete-error');
+            error.textContent = deleteError ? t('Не удалось удалить сайт: {error}', {error: errorText(deleteError)}) : '';
+            error.classList[deleteError ? 'remove' : 'add']('hidden');
+        }
+        function closeDeleteModal() {
+            if (deleteTarget && pendingDeletes.has(deleteTarget.id)) return;
+            hideDialog('deleteModal');
+        }
         let refreshPromise = null;
 
         function updateCheckButtons() {
             for (const button of document.querySelectorAll('[data-check-id]')) {
                 const pending = pendingChecks.has(Number(button.dataset.checkId));
-                button.disabled = pending;
+                button.disabled = pending || pendingDeletes.has(Number(button.dataset.checkId));
                 button.setAttribute('aria-busy', String(pending));
-                button.title = t(pending ? 'Проверка выполняется…' : 'Проверить сейчас');
-                button.setAttribute('aria-label', button.title);
+                button.setAttribute('aria-label', t(pending ? 'Проверка выполняется…' : 'Проверить сейчас'));
                 button.innerHTML = pending
-                    ? '<i class="fa-solid fa-spinner fa-spin text-amber-400"></i>'
-                    : '<i class="fa-solid fa-bolt text-amber-400"></i>';
+                    ? '<i aria-hidden="true" class="fa-solid fa-spinner fa-spin text-amber-400"></i>'
+                    : '<i aria-hidden="true" class="fa-solid fa-bolt text-amber-400"></i>';
             }
         }
 
-        function showCheckFeedback(key, values = {}) {
-            checkMessage = {key, values};
+        function showCheckFeedback(key, values = {}, kind = 'info') {
+            checkMessage = {key, values, kind};
             const feedback = document.getElementById('check-feedback');
             const translated = {...values};
             if (translated.error) translated.error = translated.error instanceof Error ? errorText(translated.error) : t(translated.error);
             if (translated.time !== undefined) translated.time = number(translated.time);
             if (translated.unit) translated.unit = t(translated.unit);
+            const colors = {info: 'text-indigo-300', success: 'text-emerald-400', error: 'text-rose-400'};
+            feedback.className = `mb-4 text-sm ${colors[kind]}`;
+            feedback.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+            feedback.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
+            feedback.setAttribute('data-kind', kind);
             feedback.textContent = t(key, translated);
             feedback.classList.remove('hidden');
         }
 
         function fetchWebsites() {
             if (refreshPromise) return refreshPromise;
+            nextRefreshAt = null;
             const button = document.getElementById('refresh-button');
             const status = document.getElementById('refresh-status');
             button.disabled = true;
             button.setAttribute('aria-busy', 'true');
-            renderRefreshButton(true);
+            const indicatorTimeout = setTimeout(() => button.classList.add('refresh-loading'), 200);
 
             refreshPromise = (async () => {
                 const controller = new AbortController();
@@ -312,6 +698,7 @@
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     const data = await res.json();
                     if (!Array.isArray(data)) throw new Error('Некорректный ответ сервера');
+                    observeCheckResults(data);
                     renderWebsites(data);
                     lastSites = data;
                     lastRefresh = new Date();
@@ -327,54 +714,122 @@
                     status.classList.add('text-rose-400');
                 } finally {
                     clearTimeout(timeout);
+                    clearTimeout(indicatorTimeout);
+                    button.classList.remove('refresh-loading');
                     button.disabled = false;
                     button.setAttribute('aria-busy', 'false');
-                    renderRefreshButton(false);
                     refreshPromise = null;
+                    // Schedule from completion: no overlap or catch-up request bursts.
+                    nextRefreshAt = Date.now() + refreshInterval;
+                    renderRefreshStatus();
                 }
             })();
+            renderRefreshCountdown();
             return refreshPromise;
         }
 
+        const observedChecks = new Map();
+        const resultPulses = new Map();
+        let resultsInitialized = false;
+        const resultPulseDuration = 900;
+        function observeCheckResults(sites, now = Date.now()) {
+            const ids = new Set(sites.map(site => site.id));
+            for (const id of observedChecks.keys()) {
+                if (!ids.has(id)) { observedChecks.delete(id); resultPulses.delete(id); }
+            }
+            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            for (const site of sites) {
+                const checked = typeof site.last_checked_at === 'string' ? Date.parse(site.last_checked_at) : NaN;
+                const previous = observedChecks.get(site.id);
+                const successful = site.is_active && site.last_status_code >= 200 && site.last_status_code < 400;
+                if (resultsInitialized && observedChecks.has(site.id) && Number.isFinite(checked)
+                    && (!Number.isFinite(previous) || checked > previous) && successful && !reduced && !document.hidden) {
+                    resultPulses.set(site.id, now);
+                }
+                if (!successful || reduced || (resultPulses.has(site.id) && now - resultPulses.get(site.id) >= resultPulseDuration)) {
+                    resultPulses.delete(site.id);
+                }
+                observedChecks.set(site.id, checked);
+            }
+            resultsInitialized = true;
+        }
+        function resultPulseElapsed(site, now) {
+            const started = resultPulses.get(site.id);
+            if (started === undefined || !site.is_active || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+            const elapsed = Math.max(0, now - started);
+            if (elapsed >= resultPulseDuration) { resultPulses.delete(site.id); return null; }
+            // Resume the same phase when language or operation state rebuilds a row.
+            return elapsed;
+        }
+
+        // Classify using exact durations; round only the displayed day count.
+        function sslState(value, now = Date.now()) {
+            const expires = typeof value === 'string' && value.trim() ? Date.parse(value) : NaN;
+            if (!Number.isFinite(expires)) return {status: 'unknown', expires: null, days: null};
+            const remaining = expires - now;
+            const day = 86400000;
+            const status = remaining <= 0 ? 'expired' : remaining < 7 * day ? 'critical'
+                : remaining <= 30 * day ? 'warning' : 'healthy';
+            return {status, expires, days: Math.ceil(remaining / day), lessThanDay: remaining > 0 && remaining < day};
+        }
+
+        function renderSslBadge(value, now) {
+            const state = sslState(value, now);
+            if (state.status === 'unknown') return `<span class="text-gray-500 text-xs">${t('Нет данных')}</span>`;
+            const color = {healthy: 'text-emerald-400', warning: 'text-amber-400', critical: 'text-rose-400', expired: 'text-rose-400'}[state.status];
+            const label = state.status === 'expired' ? t('Истёк') : state.lessThanDay ? t('Меньше суток') : `${number(state.days)} ${t('дн')}`;
+            return `<span class="${color} text-xs flex items-center gap-1"><i aria-hidden="true" class="fa-solid fa-lock text-[10px]"></i> ${new Date(state.expires).toLocaleDateString(locale())} (${label})</span>`;
+        }
+
         function renderWebsites(sites) {
+            hideActionTooltip();
             const tbody = document.getElementById('websites-tbody');
             if (!sites || sites.length === 0) {
                 tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-gray-500">${escapeHtml(t('Нет мониторируемых сайтов. Нажмите "Добавить сайт".'))}</td></tr>`;
-                document.getElementById('total-sites').innerText = 0;
-                document.getElementById('online-sites').innerText = 0;
-                document.getElementById('offline-sites').innerText = 0;
-                document.getElementById('paused-sites').innerText = 0;
-                document.getElementById('avg-uptime').innerText = "100%";
+                document.getElementById('total-sites').innerText = number(0);
+                document.getElementById('online-sites').innerText = number(0);
+                document.getElementById('offline-sites').innerText = number(0);
+                document.getElementById('paused-sites').innerText = number(0);
+                document.getElementById('avg-uptime').innerText = '—';
                 return;
             }
 
             let online = 0;
             let paused = 0;
+            let offline = 0;
             let totalUptime = 0;
+            let uptimeCount = 0;
+            const now = Date.now();
 
             tbody.innerHTML = sites.map(s => {
                 const active = s.is_active;
                 if (!active) paused++;
+                const checked = Boolean(s.last_checked_at) && Number.isFinite(Date.parse(s.last_checked_at));
                 const isUp = s.last_status_code && s.last_status_code >= 200 && s.last_status_code < 400;
-                if (active && isUp) online++;
-                const uptime = s.stats ? s.stats.uptime_percentage : 100;
-                totalUptime += uptime;
+                if (active && checked) {
+                    if (isUp) online++;
+                    else offline++;
+                }
+                const hasStats = Boolean(s.stats) && Number.isInteger(s.stats.total_checks) && s.stats.total_checks > 0;
+                const uptime = hasStats && Number.isFinite(s.stats.uptime_percentage)
+                    && s.stats.uptime_percentage >= 0 && s.stats.uptime_percentage <= 100 ? s.stats.uptime_percentage : null;
+                if (uptime !== null) { totalUptime += uptime; uptimeCount++; }
 
-                const statusBadge = !active
-                    ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-gray-700 text-gray-300"><i class="fa-solid fa-pause"></i> ${t('На паузе')}</span><div class="text-xs text-gray-500 mt-1">${escapeHtml(s.last_checked_at ? t('Последняя проверка: {time}', {time: new Date(s.last_checked_at).toLocaleString(locale())}) : t('Проверок ещё не было'))}</div>`
+                const pulseElapsed = resultPulseElapsed(s, now);
+                let statusBadge = !active
+                    ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-gray-700 text-gray-300"><i aria-hidden="true" class="fa-solid fa-pause"></i> ${t('На паузе')}</span>`
+                    : !checked
+                    ? `<span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-gray-700 text-gray-300">${t('Проверок ещё не было')}</span>`
                     : isUp
-                    ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> ${s.last_status_code || 'UP'}</span>`
+                    ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"><span aria-hidden="true" class="w-2 h-2 rounded-full bg-emerald-400 online-dot${pulseElapsed === null ? '' : ' online-dot-result'}"${pulseElapsed === null ? '' : ` style="--result-delay: -${pulseElapsed}ms"`}></span> ${s.last_status_code || 'UP'}</span>`
                     : `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20"><span class="w-2 h-2 rounded-full bg-rose-400"></span> ${s.last_status_code || 'DOWN'}</span>`;
 
-                let sslBadge = '<span class="text-gray-500 text-xs">N/A</span>';
-                if (s.ssl_expires_at) {
-                    const exp = new Date(s.ssl_expires_at);
-                    const days = Math.round((exp - new Date()) / (1000 * 60 * 60 * 24));
-                    const badgeClass = days > 14 ? 'text-gray-300' : 'text-amber-400 font-semibold';
-                    sslBadge = `<span class="${badgeClass} text-xs flex items-center gap-1"><i class="fa-solid fa-lock text-emerald-400 text-[10px]"></i> ${exp.toLocaleDateString(locale())} (${number(days)} ${t('дн')})</span>`;
+                if (checked || !active) {
+                    statusBadge += `<div class="text-xs text-gray-500 mt-1">${escapeHtml(checked ? t('Последняя проверка: {time}', {time: new Date(s.last_checked_at).toLocaleString(locale())}) : t('Проверок ещё не было'))}</div>`;
                 }
+                const sslBadge = renderSslBadge(s.ssl_expires_at, now);
 
-                const avgResponse = s.stats ? Math.round(s.stats.avg_response_ms) : 0;
+                const avgResponse = hasStats && Number.isFinite(s.stats.avg_response_ms) && s.stats.avg_response_ms >= 0 ? Math.round(s.stats.avg_response_ms) : null;
 
                 return `
                     <tr class="hover:bg-gray-800/40 transition">
@@ -385,22 +840,22 @@
                             </a>
                         </td>
                         <td class="py-4 px-6">${statusBadge}</td>
-                        <td class="py-4 px-6 font-semibold ${uptime >= 99 ? 'text-emerald-400' : 'text-amber-400'}">${number(uptime, 1)}%</td>
-                        <td class="py-4 px-6 text-gray-300 font-mono">${number(avgResponse)} ${t('мс')}</td>
-                        <td class="py-4 px-6">${sslBadge}</td>
+                        <td class="numeric numeric-cell py-4 px-6 font-semibold ${uptime === null ? 'text-gray-500' : uptime >= 99 ? 'text-emerald-400' : 'text-amber-400'}">${uptime === null ? '—' : number(uptime, 1) + '%'}</td>
+                        <td class="numeric numeric-cell py-4 px-6 text-gray-300 font-mono">${avgResponse === null ? '—' : number(avgResponse) + ' ' + t('мс')}</td>
+                        <td class="numeric py-4 px-6">${sslBadge}</td>
                         <td class="py-4 px-6 text-right">
                             <div class="flex justify-end gap-2">
-                                <button data-monitoring-id="${s.id}" onclick="setMonitoring(${s.id}, ${!active})" title="${t(active ? 'Приостановить' : 'Возобновить')}" aria-label="${t(active ? 'Приостановить' : 'Возобновить')}" ${pendingMonitoring.has(s.id) ? 'disabled' : ''} class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition disabled:opacity-50 disabled:cursor-wait">
-                                    <i class="fa-solid ${active ? 'fa-pause' : 'fa-play'}"></i>
+                                <button type="button" data-monitoring-id="${s.id}" onclick="setMonitoring(${s.id}, ${!active})" aria-busy="${pendingMonitoring.has(s.id)}" aria-label="${t(pendingMonitoring.has(s.id) ? 'Изменение мониторинга…' : active ? 'Приостановить' : 'Возобновить')}" ${pendingMonitoring.has(s.id) || pendingDeletes.has(s.id) ? 'disabled' : ''} class="action-button">
+                                    <i aria-hidden="true" class="fa-solid ${pendingMonitoring.has(s.id) ? 'fa-spinner fa-spin' : active ? 'fa-pause' : 'fa-play'}"></i>
                                 </button>
-                                <button data-check-id="${s.id}" onclick="triggerCheck(${s.id})" title="Проверить сейчас" aria-label="Проверить сейчас" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition disabled:opacity-50 disabled:cursor-wait">
+                                <button type="button" data-check-id="${s.id}" onclick="triggerCheck(${s.id})" aria-label="${t('Проверить сейчас')}" class="action-button">
                                     <i class="fa-solid fa-bolt text-amber-400"></i>
                                 </button>
-                                <button data-logs-id="${s.id}" title="${t('История')}" aria-label="${t('История')}" class="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-200 transition">
-                                    <i class="fa-solid fa-chart-line text-indigo-400"></i>
+                                <button type="button" data-logs-id="${s.id}" aria-label="${t('История')}" class="action-button">
+                                    <i aria-hidden="true" class="fa-solid fa-chart-line text-indigo-400"></i>
                                 </button>
-                                <button onclick="deleteSite(${s.id})" title="${t('Удалить')}" aria-label="${t('Удалить')}" class="p-2 bg-gray-700 hover:bg-rose-900/40 hover:text-rose-400 rounded-lg text-gray-400 transition">
-                                    <i class="fa-solid fa-trash"></i>
+                                <button type="button" data-delete-id="${s.id}" onclick="deleteSite(${s.id})" aria-busy="${pendingDeletes.has(s.id)}" aria-label="${t(pendingDeletes.has(s.id) ? 'Удаление…' : 'Удалить')}" ${pendingDeletes.has(s.id) || pendingChecks.has(s.id) || pendingMonitoring.has(s.id) ? 'disabled' : ''} class="action-button action-button-danger">
+                                    <i aria-hidden="true" class="fa-solid ${pendingDeletes.has(s.id) ? 'fa-spinner fa-spin' : 'fa-trash'}"></i>
                                 </button>
                             </div>
                         </td>
@@ -415,13 +870,26 @@
 
             document.getElementById('total-sites').innerText = number(sites.length);
             document.getElementById('online-sites').innerText = number(online);
-            document.getElementById('offline-sites').innerText = number(sites.length - paused - online);
+            document.getElementById('offline-sites').innerText = number(offline);
             document.getElementById('paused-sites').innerText = number(paused);
-            document.getElementById('avg-uptime').innerText = number(totalUptime / sites.length, 1) + '%';
+            document.getElementById('avg-uptime').innerText = uptimeCount ? number(totalUptime / uptimeCount, 1) + '%' : '—';
+        }
+
+        function renderAddState() {
+            for (const id of ['add-submit', 'add-close', 'add-cancel', 'siteName', 'siteUrl', 'siteInterval', 'siteTimeout']) {
+                document.getElementById(id).disabled = addingSite;
+            }
+            document.getElementById('addSiteForm').setAttribute('aria-busy', String(addingSite));
+            document.getElementById('add-label').textContent = t(addingSite ? 'Добавление…' : 'Сохранить');
+            document.getElementById('add-spinner').classList[addingSite ? 'remove' : 'add']('hidden');
+            const error = document.getElementById('add-error');
+            error.textContent = addError ? t('Не удалось добавить сайт: {error}', {error: errorText(addError)}) : '';
+            error.classList[addError ? 'remove' : 'add']('hidden');
         }
 
         async function submitNewSite(e) {
             e.preventDefault();
+            if (addingSite) return;
             const body = {
                 name: document.getElementById('siteName').value,
                 url: document.getElementById('siteUrl').value,
@@ -429,6 +897,9 @@
                 timeout_seconds: parseInt(document.getElementById('siteTimeout').value, 10) || 5,
             };
 
+            addingSite = true;
+            addError = null;
+            renderAddState();
             try {
                 const res = await fetch('/api/v1/websites', {
                     method: 'POST',
@@ -436,24 +907,26 @@
                     body: JSON.stringify(body)
                 });
 
-                if (res.ok) {
-                    document.getElementById('addSiteForm').reset();
-                    closeModal();
-                    fetchWebsites();
-                } else {
-                    alert(t('Ошибка добавления сайта') + ': ' + errorText(new Error('HTTP ' + res.status)));
-                }
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                document.getElementById('addSiteForm').reset();
+                hideDialog('addModal');
+                showCheckFeedback('Сайт добавлен.', {}, 'success');
+                await fetchWebsites();
             } catch (err) {
                 console.error("Failed to add site:", err);
-                alert(t('Ошибка сети при добавлении сайта'));
+                addError = err;
+            } finally {
+                addingSite = false;
+                renderAddState();
             }
         }
 
         const pendingMonitoring = new Set();
         async function setMonitoring(id, active) {
-            if (pendingMonitoring.has(id)) return;
+            if (pendingMonitoring.has(id) || pendingDeletes.has(id)) return;
             pendingMonitoring.add(id);
             if (lastSites) renderWebsites(lastSites);
+            showCheckFeedback('Изменение мониторинга…');
             try {
                 const res = await fetch('/api/v1/websites/' + id + '/monitoring', {
                     method: 'PATCH',
@@ -465,10 +938,10 @@
                 if (refreshPromise) await refreshPromise;
                 const site = lastSites?.find(site => site.id === id);
                 if (site) site.is_active = active;
-                showCheckFeedback(active ? 'Мониторинг возобновлён.' : 'Мониторинг приостановлен.');
+                showCheckFeedback(active ? 'Мониторинг возобновлён.' : 'Мониторинг приостановлен.', {}, 'success');
                 await fetchWebsites();
             } catch (err) {
-                showCheckFeedback('Не удалось изменить мониторинг: {error}', {error: err});
+                showCheckFeedback('Не удалось изменить мониторинг: {error}', {error: err}, 'error');
             } finally {
                 pendingMonitoring.delete(id);
                 if (lastSites) renderWebsites(lastSites);
@@ -476,9 +949,10 @@
         }
 
         async function triggerCheck(id) {
-            if (pendingChecks.has(id)) return;
+            if (pendingChecks.has(id) || pendingDeletes.has(id)) return;
             pendingChecks.add(id);
             updateCheckButtons();
+            if (lastSites) renderWebsites(lastSites);
             showCheckFeedback('Выполняется проверка сайта…');
             try {
                 const res = await fetch('/api/v1/websites/' + id + '/check', { method: 'POST', headers: {'X-Requested-With': 'UptimeMonitor'} });
@@ -487,38 +961,67 @@
                     throw new Error([401, 429].includes(res.status) ? 'HTTP ' + res.status : result.error || 'HTTP ' + res.status);
                 }
                 if (result.IsSuccessful) {
-                    showCheckFeedback('Проверка завершена: HTTP {code}, отклик {time} {unit}.', {code: result.StatusCode, time: result.ResponseTimeMS, unit: 'мс'});
+                    showCheckFeedback('Проверка завершена: HTTP {code}, отклик {time} {unit}.', {code: result.StatusCode, time: result.ResponseTimeMS, unit: 'мс'}, 'success');
                 } else {
-                    showCheckFeedback('Проверка завершена с ошибкой: {error}.', {error: result.ErrorMessage || (result.StatusCode ? 'HTTP ' + result.StatusCode : 'нет ответа')});
+                    showCheckFeedback('Проверка завершена с ошибкой: {error}.', {error: result.ErrorMessage || (result.StatusCode ? 'HTTP ' + result.StatusCode : 'нет ответа')}, 'error');
                 }
                 await fetchWebsites();
             } catch (err) {
                 console.error("Failed to trigger check:", err);
-                showCheckFeedback('Не удалось выполнить проверку: {error}', {error: err});
+                showCheckFeedback('Не удалось выполнить проверку: {error}', {error: err}, 'error');
             } finally {
                 pendingChecks.delete(id);
                 updateCheckButtons();
+                if (lastSites) renderWebsites(lastSites);
             }
         }
 
-        async function deleteSite(id) {
-            if (confirm(t('Вы уверены, что хотите удалить этот сайт?'))) {
+        function deleteSite(id) {
+            if (pendingDeletes.has(id) || pendingChecks.has(id) || pendingMonitoring.has(id)) return;
+            if (activeDialog) return;
+            const site = lastSites?.find(site => site.id === id);
+            if (!site) return;
+            deleteTarget = {id, name: site.name || site.url || String(id)};
+            deleteError = null;
+            renderDeleteState();
+            showDialog('deleteModal', 'delete-cancel');
+        }
+
+        async function confirmDeleteSite() {
+            if (!deleteTarget || activeDialog?.id !== 'deleteModal' || modalCloseTimer !== null) return;
+            const id = deleteTarget.id;
+            if (pendingDeletes.has(id) || pendingChecks.has(id) || pendingMonitoring.has(id)) return;
+                pendingDeletes.add(id);
+                deleteError = null;
+                renderDeleteState();
+                if (lastSites) renderWebsites(lastSites);
+                showCheckFeedback('Удаление…');
                 try {
                     const res = await fetch('/api/v1/websites/' + id, { method: 'DELETE', headers: {'X-Requested-With': 'UptimeMonitor'} });
                     if (!res.ok) throw new Error('HTTP ' + res.status);
-                    fetchWebsites();
+                    if (refreshPromise) await refreshPromise;
+                    if (lastSites) lastSites = lastSites.filter(site => site.id !== id);
+                    if (lastSites) renderWebsites(lastSites);
+                    showCheckFeedback('Сайт удалён.', {}, 'success');
+                    hideDialog('deleteModal');
+                    await fetchWebsites();
                 } catch (err) {
                     console.error("Failed to delete site:", err);
-                    alert(t('Не удалось удалить сайт: {error}', {error: errorText(err)}));
+                    showCheckFeedback('Не удалось удалить сайт: {error}', {error: err}, 'error');
+                    deleteError = err;
+                } finally {
+                    pendingDeletes.delete(id);
+                    renderDeleteState();
+                    if (lastSites) renderWebsites(lastSites);
                 }
-            }
         }
 
         async function openLogsModal(id, name) {
+            if (activeDialog) return;
             const state = {id, name, logs: null, error: false};
             logsState = state;
-            document.getElementById('logsModal').classList.remove('hidden');
             renderLogs();
+            showDialog('logsModal', 'logs-close');
             try {
                 const res = await fetch('/api/v1/websites/' + id + '/logs');
                 if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -532,11 +1035,105 @@
             if (logsState === state) renderLogs();
         }
 
+        function historyChartModel(logs) {
+            const points = logs.map((log, index) => ({log, index, time: typeof log.checked_at === 'string' ? Date.parse(log.checked_at) : NaN}))
+                .filter(point => Number.isFinite(point.time)).sort((a, b) => a.time - b.time || a.index - b.index);
+            const first = points[0]?.time;
+            const span = points.length ? points[points.length - 1].time - first : 0;
+            let maximum = 1;
+            for (const point of points) {
+                point.response = point.log.is_successful === true && Number.isFinite(point.log.response_time_ms) && point.log.response_time_ms >= 0
+                    ? point.log.response_time_ms : null;
+                if (point.response !== null) maximum = Math.max(maximum, point.response);
+            }
+            const segments = [];
+            let segment = [];
+            for (const point of points) {
+                point.x = span ? 64 + (point.time - first) / span * 556 : 342;
+                point.y = point.response === null ? 194 : 160 - point.response / maximum * 136;
+                if (point.response === null) {
+                    if (segment.length) segments.push(segment);
+                    segment = [];
+                } else segment.push(point);
+            }
+            if (segment.length) segments.push(segment);
+            return {points, segments, maximum};
+        }
+
+        function historyPointLabel(point) {
+            const log = point.log;
+            return t('Проверка {time}: {result}, {response}, {code}', {
+                time: new Date(point.time).toLocaleString(locale()),
+                result: t(log.is_successful ? 'Успешно' : 'Ошибка'),
+                response: point.response === null ? t('Отклик недоступен') : `${number(point.response)} ${t('мс')}`,
+                code: log.status_code ? `HTTP ${log.status_code}` : 'ERR',
+            });
+        }
+
+        function selectHistoryPoint(index) {
+            if (!logsState?.chart) return;
+            const point = logsState.chart.points.find(point => point.index === index);
+            if (!point) return;
+            logsState.selectedIndex = index;
+            const detail = historyPointLabel(point) + (point.log.error_message ? ` · ${point.log.error_message}` : '');
+            document.getElementById('history-chart-detail').textContent = detail;
+            for (const node of document.querySelectorAll('[data-history-point]')) {
+                const selected = Number(node.dataset.historyPoint) === index;
+                node.setAttribute('aria-pressed', String(selected));
+                node.setAttribute('tabindex', selected ? '0' : '-1');
+            }
+        }
+
+        function historyPointKeydown(event, index) {
+            const points = logsState?.chart?.points || [];
+            const current = points.findIndex(point => point.index === index);
+            if (current < 0) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault(); selectHistoryPoint(index); return;
+            }
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1
+                : Math.max(0, Math.min(points.length - 1, current + (event.key === 'ArrowLeft' ? -1 : 1)));
+            selectHistoryPoint(points[next].index);
+            document.getElementById('history-point-' + points[next].index)?.focus();
+        }
+
+        function renderHistoryChart(message) {
+            const container = document.getElementById('history-chart');
+            const detail = document.getElementById('history-chart-detail');
+            logsState.chart = historyChartModel(message ? [] : logsState.logs);
+            const {points, segments, maximum} = logsState.chart;
+            detail.textContent = '';
+            if (message || !points.length) {
+                container.innerHTML = `<p class="py-6 text-center text-sm text-gray-400">${t(message || 'Нет корректных дат для графика')}</p>`;
+                return;
+            }
+            if (!points.some(point => point.index === logsState.selectedIndex)) logsState.selectedIndex = points[points.length - 1].index;
+            const text = value => escapeHtml(String(value));
+            const grid = [0, 0.5, 1].map(ratio => {
+                const y = 160 - ratio * 136;
+                return `<line x1="64" y1="${y}" x2="620" y2="${y}" stroke="#374151"/><text x="56" y="${y + 4}" text-anchor="end" fill="#9ca3af" font-size="11">${text(number(maximum * ratio, maximum < 2 ? 1 : 0))}</text>`;
+            }).join('');
+            const lines = segments.filter(segment => segment.length > 1).map(segment => `<polyline data-history-line="true" points="${segment.map(point => `${point.x},${point.y}`).join(' ')}" fill="none" stroke="#818cf8" stroke-width="2"/>`).join('');
+            const markers = points.map(point => {
+                const selected = point.index === logsState.selectedIndex;
+                const marker = point.response !== null
+                    ? `<circle class="chart-marker" cx="${point.x}" cy="${point.y}" r="4" fill="#818cf8"/>`
+                    : `<path class="chart-marker" d="M${point.x - 4},${point.y - 4} l8,8 m0,-8 l-8,8" fill="none" stroke="${point.log.is_successful ? '#9ca3af' : '#fb7185'}" stroke-width="2"/>`;
+                return `<g id="history-point-${point.index}" data-history-point="${point.index}" class="chart-point" role="button" tabindex="${selected ? 0 : -1}" aria-pressed="${selected}" aria-label="${text(historyPointLabel(point))}" onclick="selectHistoryPoint(${point.index})" onfocus="selectHistoryPoint(${point.index})" onpointerenter="if (event.pointerType !== 'touch') selectHistoryPoint(${point.index})" onkeydown="historyPointKeydown(event, ${point.index})"><circle class="chart-hit" cx="${point.x}" cy="${point.y}" r="10" fill="transparent"/>${marker}</g>`;
+            }).join('');
+            const timeLabel = point => text(new Date(point.time).toLocaleString(locale()));
+            container.innerHTML = `<svg viewBox="0 0 640 246" role="group" aria-label="${t('График последних проверок')}" aria-describedby="history-chart-note"><text x="8" y="14" fill="#9ca3af" font-size="11">${t('мс')}</text>${grid}<line x1="64" y1="194" x2="620" y2="194" stroke="#4b5563" stroke-dasharray="3 5"/>${lines}${markers}<text x="64" y="225" fill="#9ca3af" font-size="10">${timeLabel(points[0])}</text>${points.length > 1 ? `<text x="620" y="241" text-anchor="end" fill="#9ca3af" font-size="10">${timeLabel(points[points.length - 1])}</text>` : ''}</svg><p class="text-xs text-gray-400">${t(segments.length ? 'Выберите точку мышью, касанием или клавиатурой. Стрелки — переход между проверками.' : 'Нет успешных проверок с данными об отклике')}</p>`;
+            selectHistoryPoint(logsState.selectedIndex);
+        }
+
         function renderLogs() {
             document.getElementById('logsModalTitle').textContent = t('История логов: {name}', {name: logsState.name});
             document.getElementById('logsModalSubtitle').textContent = t('Последние 50 проверок');
             const tbody = document.getElementById('logs-tbody');
             const message = logsState.error ? 'Ошибка загрузки логов' : logsState.logs === null ? 'Загрузка...' : logsState.logs.length === 0 ? 'Логи отсутствуют' : null;
+            renderHistoryChart(message);
             if (message) {
                 tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-center text-gray-400">${t(message)}</td></tr>`;
                 return;
@@ -545,23 +1142,38 @@
                     <tr class="hover:bg-gray-700/30">
                         <td class="py-2.5 px-4 text-gray-400">${new Date(l.checked_at).toLocaleString(locale())}</td>
                         <td class="py-2.5 px-4 font-bold ${l.is_successful ? 'text-emerald-400' : 'text-rose-400'}">${l.status_code || 'ERR'}</td>
-                        <td class="py-2.5 px-4 text-gray-300">${number(l.response_time_ms)} ${t('мс')}</td>
+                        <td class="numeric numeric-cell py-2.5 px-4 text-gray-300">${number(l.response_time_ms)} ${t('мс')}</td>
                         <td class="py-2.5 px-4"><span class="${l.is_successful ? 'text-emerald-400' : 'text-rose-400'}">${t(l.is_successful ? 'Успешно' : 'Ошибка')}</span></td>
                         <td class="py-2.5 px-4 text-gray-400 truncate max-w-xs">${escapeHtml(l.error_message || '-')}</td>
                     </tr>
                 `).join('');
         }
 
+        let logsOutsidePointer = null;
+        function startLogsOutsidePress(event) {
+            logsOutsidePointer = event.target === event.currentTarget && event.button === 0 && event.isPrimary
+                ? event.pointerId : null;
+        }
+        function finishLogsOutsidePress(event) {
+            const outside = logsOutsidePointer === event.pointerId && event.target === event.currentTarget;
+            logsOutsidePointer = null;
+            if (outside) closeLogsModal();
+        }
         function closeLogsModal() {
-            document.getElementById('logsModal').classList.add('hidden');
+            logsOutsidePointer = null;
+            hideDialog('logsModal');
         }
 
         function openModal() {
-            document.getElementById('addModal').classList.remove('hidden');
+            if (addingSite || activeDialog) return;
+            addError = null;
+            renderAddState();
+            showDialog('addModal', 'siteName');
         }
 
         function closeModal() {
-            document.getElementById('addModal').classList.add('hidden');
+            if (addingSite) return;
+            hideDialog('addModal');
         }
 
         function escapeHtml(str) {
@@ -585,7 +1197,8 @@
 
         setLanguage(currentLanguage);
         fetchWebsites();
-        setInterval(fetchWebsites, 15000);
+        // Local UI updates only; network requests still wait at least 15 seconds.
+        setInterval(refreshTick, 1000);
     </script>
 </body>
 </html>

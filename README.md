@@ -57,14 +57,20 @@ The dashboard supports English and Russian. Use the **EN / RU** selector in the 
 - **Add website** creates an active monitor and starts an initial check. Only monitor websites you are authorized to check.
 - **Refresh / Обновить** reloads saved data from the API; it does not run new website checks. It shows a busy indicator, prevents overlapping refresh requests, and displays the last successful refresh time. HTTP/network errors and the 15-second request timeout are shown without clearing the previously loaded table.
 - **Lightning / Проверить сейчас** runs an immediate check for that website, saves its result, and reloads the table. The button is disabled while running and displays a spinner; a status message shows the result or request error.
-- **Chart / История** displays the latest 50 saved checks.
-- **Trash / Удалить** deletes the monitor and its saved history after confirmation.
+- **Chart / История** displays an interactive SVG response-time graph and table for the latest 50 saved checks, not a fixed daily/weekly period. Successful checks form the line; failures break it and appear in a separate bottom lane, not as successful 0 ms responses. Select points with a mouse/touch or use Tab, arrow keys, Home/End and Enter/Space. Details include time, result, response time, HTTP code and available error information.
+- **Trash / Удалить** opens a confirmation naming the website and warning that its history will be permanently deleted. Cancel receives initial focus. During deletion, duplicate requests and conflicting actions for that website are blocked; errors remain in the dialog.
 
-The dashboard reloads saved data automatically every 15 seconds. Each active website uses its own `interval_seconds` (10–86400 seconds, default 60). The scheduler polls every `SCHEDULER_POLL_SECONDS` (default 1, allowed 1–60); this is scheduling resolution, not a global website interval. The old `CHECK_INTERVAL_SECONDS` setting is no longer used. Existing monitors immediately use their stored intervals after upgrading.
+Adding a website blocks duplicate submissions and closing the form during submission. Errors appear in the form without clearing entered values. Operation feedback distinguishes progress, success and failure without browser alerts. Refresh keeps a stable label and only rotates its icon for requests longer than 200 ms. A failed first load explicitly reports that no data is available; later failures preserve the last successful refresh timestamp and previously loaded data.
+
+The dashboard schedules its next reload 15 seconds after the current reload finishes. A countdown and progress bar show the remaining time; manual refresh restarts this cycle. Automatic reloads pause in hidden tabs; returning to an overdue tab triggers one reload, not a burst of missed requests. Each active website uses its own `interval_seconds` (10–86400 seconds, default 60). The scheduler polls every `SCHEDULER_POLL_SECONDS` (default 1, allowed 1–60); this is scheduling resolution, not a global website interval. The old `CHECK_INTERVAL_SECONDS` setting is no longer used. Existing monitors immediately use their stored intervals after upgrading.
 
 Intervals are measured from completion of the last saved check, including manual checks. Never-checked and overdue sites are eligible immediately; missed checks are not replayed. At most ten checks run concurrently, and a site cannot be checked concurrently by manual and scheduled sources in the same process. Busy manual requests return a result explaining that a check is already running. Scheduling can be delayed by polling resolution or capacity. Run only one application instance: scheduling claims are process-local.
 
-The response-time column is an average over retained history, not the most recent check. Uptime is the percentage of successful retained checks (including manual checks), not a time-weighted availability measurement. No-history monitors currently display 100%; that is not evidence of availability. HTTP statuses from 200 through 399 are considered successful.
+The response-time column is an average over retained history, not the most recent check. Uptime is the percentage of successful retained checks (including manual checks), not a time-weighted availability measurement. Monitors without retained checks or available statistics display `—`, not 100% or 0 ms. The average uptime card is the unweighted mean of available per-site percentages, including paused monitors with history and excluding sites without statistics. HTTP statuses from 200 through 399 are considered successful. Sites without a recorded check have a neutral **Not checked yet** status and do not increase the Offline counter. Last-check timestamps are shown for checked sites.
+
+SSL expiry uses exact time thresholds: green above 30 days, yellow from 7 through 30 days, red below 7 days, and **Expired** once the expiry time is reached. Less than a day is labeled explicitly. Missing or invalid dates display neutral **No data**, not proof of validity or invalidity. Certificate information comes from the last saved check, not live TLS validation.
+
+Action buttons have localized tooltips on hover and keyboard focus. A short Online pulse indicates a newly received successful result for a previously displayed monitor; initial loading and language changes do not restart it. Reduced-motion preferences disable motion effects. Native modal dialogs contain focus, block background interaction and scrolling, support Escape when not submitting, and restore focus on close. History also closes when both press and release occur outside its panel; dragging a text selection outside does not close it. Use a modern browser supporting the HTML `dialog` element.
 
 ## Private VPS deployment
 
@@ -113,7 +119,7 @@ API: `PATCH /api/v1/websites/{id}/monitoring` with `Content-Type: application/js
 
 ### Applying this update
 
-This update includes individual scheduling, history retention, and the EN / RU dashboard. Before updating an existing installation:
+The current dashboard update adds dialogs, mutation feedback, SSL/status indicators, an automatic-refresh countdown and a response-time graph. It requires no new database migration or API configuration. Installations upgrading from before individual scheduling, retention and the EN / RU dashboard should also review the configuration steps below. Before updating an existing installation:
 
 1. Back up the database using the commands below and store a copy off-server.
 2. Remove the obsolete `CHECK_INTERVAL_SECONDS` setting from your local `.env`. Add `SCHEDULER_POLL_SECONDS=1` and `HISTORY_RETENTION_DAYS=90` (or `0` to leave history untouched). Local `.env` files are not tracked or updated by Git. Keep only one `DATABASE_URL` entry, using the `postgres` hostname for Compose.
@@ -207,7 +213,7 @@ The dashboard still uses external CDN assets and inline scripts; its CSP is ther
 
 ## Validation
 
-Dashboard localization logic can be tested without third-party packages using `node tests/dashboard-i18n.cjs` (Node.js 22), or `docker run --rm --mount type=bind,source="${PWD}",target=/app,readonly --workdir /app node:22-alpine node tests/dashboard-i18n.cjs`. These are DOM-stub unit tests, not a substitute for checking layout and interactions in a real browser.
+Dashboard logic can be tested without third-party packages using `node tests/dashboard-i18n.cjs` (Node.js 22), or `docker run --rm --mount type=bind,source="${PWD}",target=/app,readonly --workdir /app node:22-alpine node tests/dashboard-i18n.cjs`. Coverage includes localization, mutation feedback and duplicate requests, SSL thresholds and statistics, refresh scheduling, tooltips, modal lifecycle, result pulses and chart calculations/selection. These are DOM-stub unit tests, not a substitute for checking layout, native focus containment, animations and pointer/keyboard interactions in a real browser.
 
 Run `go test ./...`, `go vet ./...` and `go build ./cmd/server`. Tests use local isolated HTTP servers; production public-address restrictions remain enabled in `PingWebsite`.
 
