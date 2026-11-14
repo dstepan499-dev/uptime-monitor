@@ -28,10 +28,9 @@ type CheckLog struct {
 }
 
 type WebsiteStats struct {
-	WebsiteID       int     `json:"website_id"`
-	TotalChecks     int     `json:"total_checks"`
-	SuccessfulChecks int    `json:"successful_checks"`
+	WebsiteID        int     `json:"website_id"`
+	TotalChecks      int     `json:"total_checks"`
+	SuccessfulChecks int     `json:"successful_checks"`
 	UptimePercentage float64 `json:"uptime_percentage"`
-	AvgResponseMS   float64 `json:"avg_response_ms"`
+	AvgResponseMS    float64 `json:"avg_response_ms"`
 }
-

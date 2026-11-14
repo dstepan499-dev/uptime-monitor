@@ -11,6 +11,7 @@ import (
 
 	"github.com/dstepan499-dev/uptime-monitor/internal/notifier"
 	"github.com/dstepan499-dev/uptime-monitor/internal/pinger"
+	"github.com/dstepan499-dev/uptime-monitor/internal/repository"
 )
 
 type monitoringRepo struct {
@@ -19,6 +20,10 @@ type monitoringRepo struct {
 	active bool
 	calls  int
 	err    error
+}
+
+func (r *monitoringRepo) GetWebsiteByID(_ context.Context, id int) (*repository.Website, error) {
+	return &repository.Website{ID: id}, nil
 }
 
 func (r *monitoringRepo) SetWebsiteActive(_ context.Context, id int, active bool) error {

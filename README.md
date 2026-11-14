@@ -1,6 +1,6 @@
 # Uptime Monitor
 
-Go HTTP(S) availability monitor with PostgreSQL history, a web dashboard and optional Telegram alerts.
+Go HTTP(S) availability monitor with PostgreSQL history, private guest workspaces and email/password accounts. Telegram delivery is disabled in this multi-user version.
 
 ## Configuration and startup
 
@@ -11,22 +11,21 @@ Go HTTP(S) availability monitor with PostgreSQL history, a web dashboard and opt
 - Go 1.26.1 for local development and validation; a host Go installation is not required for Docker builds.
 - Outbound network access to monitored public websites and, optionally, Telegram.
 
-The server requires `DATABASE_URL`, `ADMIN_USER` and `ADMIN_PASSWORD` (at least 16 bytes). Use a unique randomly generated password. The dashboard uses browser HTTP Basic authentication; API clients use the same credentials. Never expose Basic authentication over plain HTTP outside localhost: use an HTTPS reverse proxy or VPN.
+The server requires `DATABASE_URL`. The dashboard opens publicly and creates an isolated guest session on its first data request. Register or sign in using the account controls. Use HTTPS outside localhost; `COOKIE_SECURE=true` is the default. For local plain-HTTP development only, set `COOKIE_SECURE=false`. `ADMIN_USER` and `ADMIN_PASSWORD` are no longer used.
 
 For Docker Compose, put these variables in a local `.env` file (never commit it):
 
 - `POSTGRES_PASSWORD`: a generated PostgreSQL password.
 - `DATABASE_URL`: a PostgreSQL URI pointing to `postgres:5432/monitor`, with the matching credentials. Percent-encode reserved characters in URI credentials. For the current Compose bootstrap configuration the username is `postgres`.
-- `ADMIN_USER` and `ADMIN_PASSWORD`: dashboard credentials.
-- Optional `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+- `COOKIE_SECURE`: `true` for HTTPS, `false` only for local HTTP development.
+- Optional `LEGACY_OWNER_EMAIL` and `LEGACY_OWNER_PASSWORD`: explicitly claim existing unowned monitors during upgrade; see below.
 
 Example `.env` structure (replace every placeholder before starting):
 
 ```dotenv
 POSTGRES_PASSWORD=REPLACE_WITH_RANDOM_DATABASE_PASSWORD
 DATABASE_URL=postgres://postgres:REPLACE_WITH_RANDOM_DATABASE_PASSWORD@postgres:5432/monitor?sslmode=disable
-ADMIN_USER=admin
-ADMIN_PASSWORD=REPLACE_WITH_DIFFERENT_RANDOM_ADMIN_PASSWORD
+COOKIE_SECURE=false
 HISTORY_RETENTION_DAYS=90
 SCHEDULER_POLL_SECONDS=1
 ```
@@ -42,7 +41,25 @@ docker compose ps
 docker compose logs --tail=100 api postgres
 ```
 
-Open <http://127.0.0.1:8080/> in a browser and enter `ADMIN_USER` and `ADMIN_PASSWORD` when prompted. An unauthenticated request returns `401 Authentication required`; authenticating a command-line client does not sign the browser in. If an embedded browser does not display the Basic Auth prompt, try a regular browser.
+For local HTTP with `COOKIE_SECURE=false`, open <http://127.0.0.1:8080/>. No registration is required. For production set `COOKIE_SECURE=true` and visit the HTTPS reverse-proxy URL; otherwise the browser will not send the session cookie over HTTP.
+
+## Guests and accounts
+
+- Guests have up to 3 monitors, accessible only through their browser cookie, for 7 days from creation. Closing the page does not stop checks. Clearing cookies loses access; there is no guest recovery. Expired guest monitors stop scheduling immediately and are removed in hourly batches (up to 100 owners per run), together with their history.
+- Registration upgrades the current guest workspace in place, preserving monitor IDs and history. Accounts have up to 10 monitors and 30-day sessions. Passwords must be 12–72 UTF-8 bytes and are hashed with bcrypt; passwords and raw session tokens are never stored in the database.
+- Signing into an existing account does not merge lists. An explicit **Import guest websites** button offers import for one hour; import preserves history and respects the account quota. Signing out discards this browser's pending import capability. A successful login rotates both the account and guest-transfer tokens.
+- Email addresses are normalized to lowercase. **Email verification, password recovery, account deletion and email changes are not implemented.** This is an initial account system, not a complete public-launch identity solution. Never reuse an important password here.
+- All user-facing monitor operations are owner-scoped, including history, stats, manual checks and mutations. Foreign IDs return 404. Session tokens use HttpOnly, SameSite=Lax cookies and store only SHA-256 hashes server-side. Mutations require the existing same-origin/custom-header checks.
+- New/updated intervals must be 60–86400 seconds. Stored legacy intervals are preserved. Manual checks are limited to 10/minute per owner; protected requests to 180/minute per peer IP and 3000/minute globally; guest creation to 5/minute per IP and 100/minute globally; login/registration to 10/minute per IP and 100/minute globally. Limits are process-local and reset on restart. The application does not trust forwarded IP headers: a reverse proxy's clients share its peer-IP budget. Configure additional edge limits; anonymous session rotation can bypass per-owner quotas.
+- Run one application instance. There is no global monitor/storage quota yet: resource sizing, registration abuse protection and independent monitoring are required before public exposure.
+
+### Account API
+
+`GET /api/v1/auth/me` initializes/returns the session. `POST /api/v1/auth/register` and `/login` accept JSON `email` and `password`. `POST /api/v1/auth/logout` revokes the current session; `POST /api/v1/auth/import` imports a pending guest workspace. All POST requests require `X-Requested-With: UptimeMonitor`; clients must retain cookies. No bearer tokens or Basic Auth are accepted by the running server. An expired session returns 401 and clears the cookie; reload/retry a GET to start a fresh guest session.
+
+### Upgrading an existing installation
+
+Back up first. Startup automatically adds `owners`, `sessions` and `websites.owner_id` (documented by `migrations/000003_identity.up.sql`). Existing NULL-owned monitors and history are retained, hidden from users and excluded from scheduling. To claim them, set `LEGACY_OWNER_EMAIL` to a **new, not-yet-registered** email and `LEGACY_OWNER_PASSWORD` to a unique 12–72-byte password, then rebuild/start. This creates the initial owner and assigns all unowned monitors transactionally; it does not overwrite an existing account. Remove those two environment secrets after a successful migration. Without these settings, legacy records remain quarantined rather than being assigned to the first visitor. Migration does not delete existing history, but normal configured retention still applies.
 
 Run `docker compose up --build -d`. The dashboard is bound to `127.0.0.1:8080`; PostgreSQL is not published on the host. A reverse proxy must preserve the original `Host`, forward to the loopback port and terminate HTTPS. For non-Docker execution, export the variables and run `go run ./cmd/server` (not `go run .`). The Go server itself listens on all interfaces; restrict access with a firewall or proxy.
 
@@ -62,7 +79,7 @@ The dashboard supports English and Russian. Use the **EN / RU** selector in the 
 
 Adding a website blocks duplicate submissions and closing the form during submission. Errors appear in the form without clearing entered values. Operation feedback distinguishes progress, success and failure without browser alerts. Refresh keeps a stable label and only rotates its icon for requests longer than 200 ms. A failed first load explicitly reports that no data is available; later failures preserve the last successful refresh timestamp and previously loaded data.
 
-The dashboard schedules its next reload 15 seconds after the current reload finishes. A countdown and progress bar show the remaining time; manual refresh restarts this cycle. Automatic reloads pause in hidden tabs; returning to an overdue tab triggers one reload, not a burst of missed requests. Each active website uses its own `interval_seconds` (10–86400 seconds, default 60). The scheduler polls every `SCHEDULER_POLL_SECONDS` (default 1, allowed 1–60); this is scheduling resolution, not a global website interval. The old `CHECK_INTERVAL_SECONDS` setting is no longer used. Existing monitors immediately use their stored intervals after upgrading.
+The dashboard schedules its next reload 15 seconds after the current reload finishes. A countdown and progress bar show the remaining time; manual refresh restarts this cycle. Automatic reloads pause in hidden tabs; returning to an overdue tab triggers one reload, not a burst of missed requests. Each active website uses its own `interval_seconds` (60–86400 seconds for new/updated monitors, default 60). The scheduler polls every `SCHEDULER_POLL_SECONDS` (default 1, allowed 1–60); this is scheduling resolution, not a global website interval. The old `CHECK_INTERVAL_SECONDS` setting is no longer used. Claimed legacy monitors keep their stored intervals.
 
 Intervals are measured from completion of the last saved check, including manual checks. Never-checked and overdue sites are eligible immediately; missed checks are not replayed. At most ten checks run concurrently, and a site cannot be checked concurrently by manual and scheduled sources in the same process. Busy manual requests return a result explaining that a check is already running. Scheduling can be delayed by polling resolution or capacity. Run only one application instance: scheduling claims are process-local.
 
@@ -101,9 +118,9 @@ A small Ubuntu/Debian VPS with 2 vCPU, 2–4 GB RAM and 30–40 GB SSD is a reas
    ```
 
    Keep the SSH session open and visit <http://127.0.0.1:18080/>. The remote connection is encrypted by SSH; port 18080 avoids a conflict with a local instance on 8080.
-7. Sign in, add an authorized public target, and verify manual checks, automatic history updates and Telegram delivery if configured. A fresh VPS has an empty database; local monitors do not transfer automatically.
+7. Open the guest workspace or register, add an authorized public target, and verify manual checks and automatic history updates. For an HTTP-only SSH tunnel set `COOKIE_SECURE=false` only when the application remains loopback-bound and inaccessible externally. A fresh VPS has an empty database; local monitors do not transfer automatically.
 
-For public access, use a domain and an HTTPS reverse proxy instead of publishing the plain-HTTP application port. Keep the database private. This is intended as a small single-admin deployment, not a public multi-user service.
+For public access, use a domain and an HTTPS reverse proxy instead of publishing the plain-HTTP application port, and set `COOKIE_SECURE=true`. Keep the database private. Review the account limitations and edge rate limits before public deployment.
 
 ## Pausing monitoring
 
@@ -119,7 +136,7 @@ API: `PATCH /api/v1/websites/{id}/monitoring` with `Content-Type: application/js
 
 ### Applying this update
 
-The current dashboard update adds dialogs, mutation feedback, SSL/status indicators, an automatic-refresh countdown and a response-time graph. It requires no new database migration or API configuration. Installations upgrading from before individual scheduling, retention and the EN / RU dashboard should also review the configuration steps below. Before updating an existing installation:
+This update replaces shared Basic Auth with isolated guest workspaces and email/password accounts. It adds an automatic identity migration and changes API authentication to session cookies. Follow **Upgrading an existing installation** above to claim legacy monitors before using the checklist below:
 
 1. Back up the database using the commands below and store a copy off-server.
 2. Remove the obsolete `CHECK_INTERVAL_SECONDS` setting from your local `.env`. Add `SCHEDULER_POLL_SECONDS=1` and `HISTORY_RETENTION_DAYS=90` (or `0` to leave history untouched). Local `.env` files are not tracked or updated by Git. Keep only one `DATABASE_URL` entry, using the `postgres` hostname for Compose.
@@ -200,16 +217,16 @@ For example, a 30-second interval adds approximately 2,880 scheduled records per
 
 ## Security behavior
 
-- The dashboard and API require authentication; `GET /healthz` remains public and is a liveness check only.
+- The HTML dashboard and `GET /healthz` are public. Data endpoints use isolated guest or account sessions; `/healthz` is a liveness check only.
 - Mutation requests require `X-Requested-With: UptimeMonitor`. The dashboard sends this automatically. Cross-site browser requests are rejected; no cross-origin API access is enabled.
-- A shared in-memory budget allows 120 protected requests per minute, including failed authentication. It is intended for a small single-admin deployment, not multi-tenant use. A reverse proxy should provide additional connection and authentication rate limits. Restarting the process resets the budget.
-- JSON bodies are limited to 16 KiB. Names and URLs are limited to 255 bytes, timeout to 1–10 seconds, interval to 10–86400 seconds and log pages to 500 records.
+- Bounded in-memory per-peer, per-owner and global budgets protect requests, guest creation and authentication; see **Guests and accounts** for values and proxy caveats. A reverse proxy should provide additional limits. Restarting the process resets budgets.
+- JSON bodies are limited to 16 KiB. Names and URLs are limited to 255 bytes, timeout to 1–10 seconds, new/updated intervals to 60–86400 seconds and log pages to 500 records.
 - Only public HTTP/HTTPS targets on standard ports are supported. Private, loopback, link-local, reserved and transition address ranges are blocked at connection time; resolved addresses are pinned for dialing. Redirects are revalidated. Environment proxies are not used for monitoring requests. Existing targets are subject to the same policy.
 - TLS verification is never disabled. Certificate expiry comes from the final verified HTTPS response; no expiry is displayed for an invalid certificate or final plain-HTTP response.
 - All check sources share a maximum of 10 concurrent network checks. The initial check has an independent bounded context.
 - Container builds exclude local secrets and the runtime uses a non-root account, read-only filesystem and no Linux capabilities.
 
-The dashboard still uses external CDN assets and inline scripts; its CSP is therefore not a strict no-inline policy. No application-level permissions or multi-user roles are implemented. Monitor quotas, readiness checks, and audit logging remain future work. Network egress rules are recommended as defense in depth.
+The dashboard still uses external CDN assets and inline scripts; its CSP is therefore not a strict no-inline policy. Owner isolation and per-owner monitor quotas are implemented; team roles, audit logging, readiness checks and global storage/monitor quotas remain future work. Network egress rules are recommended as defense in depth. Legacy global Telegram sending is deliberately disabled to avoid leaking user data into a shared chat.
 
 ## Validation
 
@@ -217,4 +234,6 @@ Dashboard logic can be tested without third-party packages using `node tests/das
 
 Run `go test ./...`, `go vet ./...` and `go build ./cmd/server`. Tests use local isolated HTTP servers; production public-address restrictions remain enabled in `PingWebsite`.
 
-The optional repository integration test uses `TEST_DATABASE_URL` to connect to PostgreSQL and creates a session-local temporary table; it does not delete persistent history. Use a dedicated test database/account and run `go test -v ./internal/repository -run TestRetentionPostgres -count=1` with that environment variable set.
+For an end-to-end HTTP smoke test, start the server against an **isolated disposable database**, with `COOKIE_SECURE=false` and `PORT=18089`, then run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/auth-smoke.ps1`. The test creates a guest monitor and a uniquely named test account; it must not run against production. It checks private guest history, registration preserving monitors, logout and login. It makes a normal initial check of `https://example.com`.
+
+Optional repository integration tests use `TEST_DATABASE_URL`. Retention uses a session-local temporary table; identity tests create a uniquely named schema and drop only that schema afterwards. Use a dedicated test database/account with schema-create permission and run `go test -v ./internal/repository -run 'TestRetentionPostgres|TestIdentityPostgres' -count=1`. Identity coverage includes migration, ownership, registration rollback, quotas, import with history and expired-guest cleanup.

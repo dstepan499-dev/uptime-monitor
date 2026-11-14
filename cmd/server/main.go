@@ -5,9 +5,11 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/mail"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/dstepan499-dev/uptime-monitor/internal/notifier"
 	"github.com/dstepan499-dev/uptime-monitor/internal/pinger"
 	"github.com/dstepan499-dev/uptime-monitor/internal/repository"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func getEnv(key, fallback string) string {
@@ -30,9 +33,12 @@ func main() {
 
 	port := getEnv("PORT", "8080")
 	databaseURL := os.Getenv("DATABASE_URL")
-	adminUser, adminPassword := os.Getenv("ADMIN_USER"), os.Getenv("ADMIN_PASSWORD")
-	if databaseURL == "" || adminUser == "" || len(adminPassword) < 16 {
-		log.Fatal("DATABASE_URL, ADMIN_USER and ADMIN_PASSWORD (at least 16 bytes) are required")
+	if databaseURL == "" {
+		log.Fatal("DATABASE_URL is required")
+	}
+	secureCookies, err := strconv.ParseBool(getEnv("COOKIE_SECURE", "true"))
+	if err != nil {
+		log.Fatal("COOKIE_SECURE must be true or false")
 	}
 	schedulerSeconds, err := strconv.Atoi(getEnv("SCHEDULER_POLL_SECONDS", "1"))
 	if err != nil || schedulerSeconds < 1 || schedulerSeconds > 60 {
@@ -42,8 +48,6 @@ func main() {
 	if err != nil || retentionDays < 0 || retentionDays > 36500 {
 		log.Fatal("HISTORY_RETENTION_DAYS must be 0–36500")
 	}
-	telegramBotToken := os.Getenv("TELEGRAM_BOT_TOKEN")
-	telegramChatID := os.Getenv("TELEGRAM_CHAT_ID")
 
 	// 1. Initialize Repository
 	repo, err := repository.New(databaseURL)
@@ -56,15 +60,29 @@ func main() {
 	if err := repo.InitSchema(ctx); err != nil {
 		log.Fatalf("Schema initialization error: %v", err)
 	}
+	if err := repo.InitIdentity(ctx); err != nil {
+		log.Fatalf("Identity schema initialization error: %v", err)
+	}
+	legacyEmail := strings.ToLower(strings.TrimSpace(os.Getenv("LEGACY_OWNER_EMAIL")))
+	legacyPassword := os.Getenv("LEGACY_OWNER_PASSWORD")
+	if legacyEmail != "" || legacyPassword != "" {
+		address, parseErr := mail.ParseAddress(legacyEmail)
+		if parseErr != nil || address.Address != legacyEmail || len(legacyPassword) < 12 || len(legacyPassword) > 72 {
+			log.Fatal("Set a valid LEGACY_OWNER_EMAIL and LEGACY_OWNER_PASSWORD of 12–72 bytes")
+		}
+		hash, hashErr := bcrypt.GenerateFromPassword([]byte(legacyPassword), bcrypt.DefaultCost)
+		if hashErr != nil {
+			log.Fatal("Legacy password hashing failed")
+		}
+		if err := repo.ClaimLegacy(ctx, legacyEmail, string(hash)); err != nil {
+			log.Fatalf("Legacy ownership migration failed (email must be a new account): %v", err)
+		}
+	}
 	cancel()
 
 	// 2. Initialize Notifier
-	notif := notifier.New(telegramBotToken, telegramChatID)
-	if notif.IsEnabled() {
-		log.Println("[Notifier] Telegram notification enabled")
-	} else {
-		log.Println("[Notifier] Telegram notification disabled (bot token or chat id missing)")
-	}
+	// Never forward private multi-user monitor data to the old shared Telegram chat.
+	notif := notifier.New("", "")
 
 	// 3. Initialize Pinger Engine
 	engine := pinger.NewEngine(repo, notif)
@@ -72,9 +90,26 @@ func main() {
 	defer cancelEngine()
 
 	var background sync.WaitGroup
-	background.Add(2)
+	background.Add(3)
 	go func() { defer background.Done(); engine.Start(engineCtx, time.Duration(schedulerSeconds)*time.Second) }()
 	go func() { defer background.Done(); repository.RunRetention(engineCtx, repo, retentionDays) }()
+	go func() {
+		defer background.Done()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			cleanupCtx, cleanupCancel := context.WithTimeout(engineCtx, time.Minute)
+			if err := repo.CleanupIdentities(cleanupCtx); err != nil {
+				log.Printf("Identity cleanup failed: %v", err)
+			}
+			cleanupCancel()
+			select {
+			case <-engineCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 
 	// 4. Initialize HTTP API & Web Dashboard
 	apiServer := api.NewServer(repo, engine)
@@ -83,7 +118,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:              ":" + port,
-		Handler:           api.SecureHandler(mux, adminUser, adminPassword),
+		Handler:           api.NewAuth(repo, secureCookies).Handler(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

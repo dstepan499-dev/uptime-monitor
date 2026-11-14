@@ -78,18 +78,42 @@ func (r *Repository) CreateWebsite(ctx context.Context, website *Website) error 
 	}
 	website.IsActive = true
 
-	query := `INSERT INTO websites (name, url, interval_seconds, timeout_seconds, is_active) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at;`
-	err := r.db.QueryRowContext(ctx, query, website.Name, website.URL, website.IntervalSeconds, website.TimeoutSeconds, website.IsActive).Scan(&website.ID, &website.CreatedAt)
+	id := ownerID(ctx)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var guest bool
+	if err = tx.QueryRowContext(ctx, `SELECT email IS NULL FROM owners WHERE id=$1 AND (expires_at IS NULL OR expires_at>now()) FOR UPDATE`, id).Scan(&guest); err != nil {
+		return err
+	}
+	limit := 10
+	if guest {
+		limit = 3
+	}
+	var count int
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM websites WHERE owner_id=$1`, id).Scan(&count); err != nil {
+		return err
+	}
+	if count >= limit {
+		return ErrMonitorLimit
+	}
+	if website.IntervalSeconds < 60 {
+		website.IntervalSeconds = 60
+	}
+	query := `INSERT INTO websites (name, url, interval_seconds, timeout_seconds, is_active, owner_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at;`
+	err = tx.QueryRowContext(ctx, query, website.Name, website.URL, website.IntervalSeconds, website.TimeoutSeconds, website.IsActive, id).Scan(&website.ID, &website.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("failed to create website: %w", err)
 	}
 
-	return nil
+	return tx.Commit()
 }
 
 func (r *Repository) GetAllWebsites(ctx context.Context) ([]Website, error) {
-	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites ORDER BY id ASC;`
-	rows, err := r.db.QueryContext(ctx, query)
+	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE owner_id=$1 ORDER BY id ASC;`
+	rows, err := r.db.QueryContext(ctx, query, ownerID(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("failed to query websites: %w", err)
 	}
@@ -107,9 +131,10 @@ func (r *Repository) GetAllWebsites(ctx context.Context) ([]Website, error) {
 }
 
 func (r *Repository) GetWebsiteByID(ctx context.Context, id int) (*Website, error) {
-	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE id = $1;`
+	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE id = $1 AND ($2 OR owner_id=$3) AND EXISTS(SELECT 1 FROM owners o WHERE o.id=websites.owner_id AND (o.expires_at IS NULL OR o.expires_at>now()));`
 	var w Website
-	err := r.db.QueryRowContext(ctx, query, id).Scan(&w.ID, &w.Name, &w.URL, &w.IntervalSeconds, &w.TimeoutSeconds, &w.IsActive, &w.LastStatusCode, &w.LastCheckedAt, &w.CreatedAt, &w.SSLExpiresAt)
+	internal, owner := scope(ctx)
+	err := r.db.QueryRowContext(ctx, query, id, internal, owner).Scan(&w.ID, &w.Name, &w.URL, &w.IntervalSeconds, &w.TimeoutSeconds, &w.IsActive, &w.LastStatusCode, &w.LastCheckedAt, &w.CreatedAt, &w.SSLExpiresAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -121,7 +146,7 @@ func (r *Repository) GetWebsiteByID(ctx context.Context, id int) (*Website, erro
 }
 
 func (r *Repository) GetActiveWebsites(ctx context.Context) ([]Website, error) {
-	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE is_active;`
+	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE is_active AND EXISTS(SELECT 1 FROM owners o WHERE o.id=websites.owner_id AND (o.expires_at IS NULL OR o.expires_at>now()));`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query active websittes: %w", err)
@@ -167,8 +192,8 @@ func (r *Repository) UpdateWebsiteStatus(ctx context.Context, websiteID int, sta
 }
 
 func (r *Repository) UpdateWebsite(ctx context.Context, w *Website) error {
-	query := `UPDATE websites SET name = $1, url = $2, interval_seconds = $3, timeout_seconds = $4, is_active = $5 WHERE id = $6;`
-	res, err := r.db.ExecContext(ctx, query, w.Name, w.URL, w.IntervalSeconds, w.TimeoutSeconds, w.IsActive, w.ID)
+	query := `UPDATE websites SET name = $1, url = $2, interval_seconds = $3, timeout_seconds = $4, is_active = $5 WHERE id = $6 AND owner_id=$7;`
+	res, err := r.db.ExecContext(ctx, query, w.Name, w.URL, w.IntervalSeconds, w.TimeoutSeconds, w.IsActive, w.ID, ownerID(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to update website: %w", err)
 	}
@@ -181,7 +206,7 @@ func (r *Repository) UpdateWebsite(ctx context.Context, w *Website) error {
 
 // SetWebsiteActive changes only scheduling state, preserving settings and history.
 func (r *Repository) SetWebsiteActive(ctx context.Context, id int, active bool) error {
-	res, err := r.db.ExecContext(ctx, `UPDATE websites SET is_active = $1 WHERE id = $2`, active, id)
+	res, err := r.db.ExecContext(ctx, `UPDATE websites SET is_active = $1 WHERE id = $2 AND owner_id=$3`, active, id, ownerID(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to change monitoring state: %w", err)
 	}
@@ -196,8 +221,8 @@ func (r *Repository) SetWebsiteActive(ctx context.Context, id int, active bool) 
 }
 
 func (r *Repository) DeleteWebsite(ctx context.Context, id int) error {
-	query := `DELETE FROM websites WHERE id = $1;`
-	res, err := r.db.ExecContext(ctx, query, id)
+	query := `DELETE FROM websites WHERE id = $1 AND owner_id=$2;`
+	res, err := r.db.ExecContext(ctx, query, id, ownerID(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to delete website: %w", err)
 	}
@@ -213,8 +238,8 @@ func (r *Repository) GetCheckLogs(ctx context.Context, websiteID int, limit int)
 		limit = 50
 	}
 	query := `SELECT id, website_id, status_code, response_time_ms, is_successful, error_message, checked_at 
-	          FROM check_logs WHERE website_id = $1 ORDER BY checked_at DESC LIMIT $2;`
-	rows, err := r.db.QueryContext(ctx, query, websiteID, limit)
+	          FROM check_logs WHERE website_id = $1 AND EXISTS(SELECT 1 FROM websites WHERE id=$1 AND owner_id=$3) ORDER BY checked_at DESC LIMIT $2;`
+	rows, err := r.db.QueryContext(ctx, query, websiteID, limit, ownerID(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("failed to query check logs: %w", err)
 	}
@@ -238,11 +263,11 @@ func (r *Repository) GetWebsiteStats(ctx context.Context, websiteID int) (*Websi
 		COUNT(CASE WHEN is_successful THEN TRUE END) as successful_checks,
 		COALESCE(AVG(response_time_ms), 0) as avg_response_ms
 	FROM check_logs 
-	WHERE website_id = $1;
+	WHERE website_id = $1 AND EXISTS(SELECT 1 FROM websites WHERE id=$1 AND owner_id=$2);
 	`
 	var stats WebsiteStats
 	stats.WebsiteID = websiteID
-	err := r.db.QueryRowContext(ctx, query, websiteID).Scan(&stats.TotalChecks, &stats.SuccessfulChecks, &stats.AvgResponseMS)
+	err := r.db.QueryRowContext(ctx, query, websiteID, ownerID(ctx)).Scan(&stats.TotalChecks, &stats.SuccessfulChecks, &stats.AvgResponseMS)
 	if err != nil {
 		return nil, fmt.Errorf("failed to calculate stats: %w", err)
 	}

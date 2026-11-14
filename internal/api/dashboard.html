@@ -49,6 +49,21 @@
             outline-offset: 2px;
         }
 
+        #account-login, #account-register {
+            transition: background-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast), opacity var(--transition-fast);
+        }
+        #account-login:disabled, #account-register:disabled { opacity: 0.5; cursor: wait; }
+        #account-login:focus-visible:not(:disabled) { background: #4b5563; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); }
+        #account-register:focus-visible:not(:disabled) { background: #6366f1; box-shadow: 0 8px 26px rgba(99, 102, 241, 0.4); }
+        @media (hover: hover) {
+            #account-login:hover:not(:disabled) { background: #4b5563; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); transform: translateY(-2px); }
+            #account-register:hover:not(:disabled) { background: #6366f1; box-shadow: 0 8px 26px rgba(99, 102, 241, 0.4); transform: translateY(-2px); }
+        }
+        #account-login:active:not(:disabled), #account-register:active:not(:disabled) { transform: scale(0.98); }
+        @media (prefers-reduced-motion: reduce) {
+            #account-login, #account-register { transform: none !important; }
+        }
+
         #check-feedback::before { content: 'ⓘ'; margin-right: 0.5rem; }
         #check-feedback[data-kind="success"]::before { content: '✓'; }
         #check-feedback[data-kind="error"]::before { content: '⚠'; }
@@ -156,6 +171,15 @@
 </head>
 <body class="bg-gray-900 text-gray-100 min-h-screen font-sans">
     <div class="max-w-7xl mx-auto px-4 py-8">
+        <section class="dashboard-surface p-4 mb-5 flex flex-wrap items-center justify-between gap-3" aria-label="Account">
+            <p id="account-status" class="text-sm text-gray-300" role="status"></p>
+            <div class="flex flex-wrap gap-3">
+                <button id="account-login" type="button" onclick="openAuth('login')" class="px-4 py-2 rounded-lg bg-gray-700">Войти</button>
+                <button id="account-register" type="button" onclick="openAuth('register')" class="px-4 py-2 rounded-lg bg-indigo-600">Создать аккаунт</button>
+                <button id="account-import" type="button" hidden onclick="accountAction('import')" class="px-4 py-2 rounded-lg bg-indigo-600">Перенести гостевые сайты</button>
+                <button id="account-logout" type="button" hidden onclick="accountAction('logout')" class="px-4 py-2 rounded-lg bg-gray-700">Выйти</button>
+            </div>
+        </section>
         <!-- Шапка -->
         <div class="flex flex-col md:flex-row justify-between items-center mb-8 gap-4 border-b border-gray-800 pb-6">
             <div>
@@ -272,7 +296,7 @@
                     <div class="grid grid-cols-2 gap-4">
                         <div>
                             <label for="siteInterval" class="block text-xs font-semibold text-gray-400 uppercase mb-1">Интервал (сек)</label>
-                            <input type="number" id="siteInterval" value="60" min="10" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
+                            <input type="number" id="siteInterval" value="60" min="60" max="86400" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
                         </div>
                         <div>
                             <label for="siteTimeout" class="block text-xs font-semibold text-gray-400 uppercase mb-1">Таймаут (сек)</label>
@@ -289,6 +313,24 @@
         </div>
     </dialog>
 
+    <dialog id="authModal" aria-labelledby="auth-title" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeAuth()">
+        <div class="modal-panel bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+            <h2 id="auth-title" class="text-xl font-bold mb-4">Войти</h2>
+            <form id="auth-form" onsubmit="submitAuth(event)">
+                <label for="auth-email" class="block mb-2">Email</label>
+                <input id="auth-email" type="email" autocomplete="email" required maxlength="254" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2 mb-4">
+                <label for="auth-password" class="block mb-2">Пароль</label>
+                <input id="auth-password" type="password" autocomplete="current-password" required minlength="12" maxlength="72" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2 mb-3">
+                <p class="text-xs text-gray-400 mb-4">Пароль: 12–72 байта. Подтверждение email и восстановление пароля пока недоступны.</p>
+                <p id="auth-error" role="alert" class="text-sm text-rose-400 mb-4"></p>
+                <button id="auth-switch-login" type="button" hidden onclick="switchAuthToLogin()" class="text-sm text-indigo-300 underline mb-4 hover:text-indigo-200">Перейти ко входу</button>
+                <div class="flex justify-end gap-3">
+                    <button id="auth-cancel" type="button" onclick="closeAuth()" class="px-4 py-2 rounded-lg bg-gray-700">Отмена</button>
+                    <button id="auth-submit" type="submit" class="px-4 py-2 rounded-lg bg-indigo-600">Продолжить</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
     <!-- Модальное окно истории проверок (логов) -->
     <dialog id="logsModal" aria-labelledby="logsModalTitle" aria-describedby="logsModalSubtitle" class="modal-shell hidden fixed inset-0 flex items-center justify-center p-4 z-50" oncancel="event.preventDefault(); closeLogsModal()" onpointerdown="startLogsOutsidePress(event)" onpointerup="finishLogsOutsidePress(event)" onpointercancel="logsOutsidePointer = null">
         <div class="modal-panel bg-gray-800 border border-gray-700 rounded-2xl w-full max-w-3xl p-6 shadow-2xl">
@@ -393,6 +435,114 @@
             'A check is already running for this website': 'Проверка этого сайта уже выполняется',
             'Check cancelled while waiting for capacity': 'Проверка отменена при ожидании свободного слота',
         };
+        Object.assign(english, {
+            'Войти': 'Sign in', 'Создать аккаунт': 'Create account', 'Выйти': 'Sign out',
+            'Перенести гостевые сайты': 'Import guest websites', 'Пароль': 'Password', 'Продолжить': 'Continue',
+            'Пароль: 12–72 байта. Подтверждение email и восстановление пароля пока недоступны.': 'Password: 12–72 bytes. Email verification and password recovery are not available yet.',
+            'Гостевой режим: до 3 сайтов на 7 дней, только в этом браузере. Очистка cookie лишит доступа.': 'Guest mode: up to 3 websites for 7 days, in this browser only. Clearing cookies loses access.',
+            'Аккаунт: {email} · до 10 сайтов': 'Account: {email} · up to 10 websites',
+            'Invalid email or password': 'Invalid email or password',
+            'An account with this email already exists. Please sign in.': 'An account with this email already exists. Please sign in.',
+            'Could not create account. Please try again later.': 'Could not create account. Please try again later.',
+            'Session changed or expired; reload the page': 'Session changed or expired; reload the page',
+            'Перейти ко входу': 'Go to sign in',
+            'Use a valid email and a password of 12–72 bytes': 'Use a valid email and a password of 12–72 bytes',
+            'Monitor limit reached': 'Monitor limit reached',
+            'Import unavailable or monitor limit reached': 'Import unavailable or monitor limit reached',
+            'Too many authentication attempts': 'Too many authentication attempts',
+            'Ошибка: {error}': 'Error: {error}',
+            'Manual check rate exceeded': 'Manual check rate exceeded',
+            'interval must be 60–86400 seconds and timeout 1–10 seconds': 'Interval must be 60–86400 seconds and timeout 1–10 seconds',
+        });
+        Object.assign(russianOverrides, {
+            'Invalid email or password': 'Неверный email или пароль',
+            'An account with this email already exists. Please sign in.': 'Аккаунт с таким email уже существует. Войдите в него.',
+            'Could not create account. Please try again later.': 'Не удалось создать аккаунт. Попробуйте позже.',
+            'Session changed or expired; reload the page': 'Сессия изменилась или истекла. Обновите страницу.',
+            'Use a valid email and a password of 12–72 bytes': 'Введите корректный email и пароль длиной 12–72 байта',
+            'Monitor limit reached': 'Достигнут лимит сайтов',
+            'Import unavailable or monitor limit reached': 'Перенос недоступен или превышен лимит сайтов',
+            'Too many authentication attempts': 'Слишком много попыток входа',
+            'Manual check rate exceeded': 'Слишком много ручных проверок',
+            'interval must be 60–86400 seconds and timeout 1–10 seconds': 'Интервал: 60–86400 секунд, таймаут: 1–10 секунд',
+        });
+        let accountState = null;
+        let authMode = 'login';
+        let authPending = false;
+        let authError = null;
+        function renderAccount() {
+            const guest = !accountState || accountState.user.guest;
+            document.getElementById('account-status').textContent = guest
+                ? t('Гостевой режим: до 3 сайтов на 7 дней, только в этом браузере. Очистка cookie лишит доступа.')
+                : t('Аккаунт: {email} · до 10 сайтов', {email: accountState.user.email});
+            document.getElementById('account-login').hidden = !guest;
+            document.getElementById('account-register').hidden = !guest;
+            document.getElementById('account-logout').hidden = guest;
+            document.getElementById('account-import').hidden = guest || !accountState.import_available;
+            document.getElementById('account-login').disabled = !accountState;
+            document.getElementById('account-register').disabled = !accountState;
+            document.getElementById('auth-title').textContent = t(authMode === 'login' ? 'Войти' : 'Создать аккаунт');
+            document.getElementById('auth-error').textContent = authError ? errorText(authError) : '';
+            document.getElementById('auth-switch-login').hidden = authMode !== 'register' || authError?.code !== 'email_exists';
+        }
+        function openAuth(mode) {
+            if (activeDialog || !accountState) return;
+            authMode = mode;
+            authError = null;
+            document.getElementById('auth-password').value = '';
+            document.getElementById('auth-password').setAttribute('autocomplete', mode === 'register' ? 'new-password' : 'current-password');
+            renderAccount();
+            showDialog('authModal', 'auth-email');
+        }
+        function closeAuth() { if (!authPending) { document.getElementById('auth-password').value = ''; hideDialog('authModal'); } }
+        function switchAuthToLogin() {
+            if (authPending || activeDialog !== document.getElementById('authModal')) return;
+            authMode = 'login';
+            authError = null;
+            document.getElementById('auth-password').value = '';
+            document.getElementById('auth-password').setAttribute('autocomplete', 'current-password');
+            renderAccount();
+            document.getElementById('auth-password').focus();
+        }
+        async function authRequest(action, body) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 20000);
+            try {
+                const response = await fetch('/api/v1/auth/' + action, {method: 'POST', signal: controller.signal,
+                    headers: {'Content-Type': 'application/json', 'X-Requested-With': 'UptimeMonitor'}, body: JSON.stringify(body || {})});
+                const result = await response.json();
+                if (!response.ok) {
+                    const error = new Error(result.error || 'HTTP ' + response.status);
+                    error.code = result.code;
+                    throw error;
+                }
+            } finally { clearTimeout(timeout); }
+        }
+        async function submitAuth(event) {
+            event.preventDefault();
+            if (authPending) return;
+            authPending = true;
+            document.getElementById('auth-submit').disabled = true;
+            document.getElementById('auth-cancel').disabled = true;
+            authError = null;
+            renderAccount();
+            try {
+                await authRequest(authMode, {email: document.getElementById('auth-email').value, password: document.getElementById('auth-password').value});
+                window.location.reload();
+            } catch (err) { authError = err; renderAccount(); }
+            finally {
+                authPending = false;
+                document.getElementById('auth-submit').disabled = false;
+                document.getElementById('auth-cancel').disabled = false;
+            }
+        }
+        async function accountAction(action) {
+            if (authPending) return;
+            authPending = true;
+            try { await authRequest(action); window.location.reload(); }
+            catch (err) { showCheckFeedback('Ошибка: {error}', {error: err}, 'error'); }
+            finally { authPending = false; }
+        }
         Object.assign(english, {
             'На паузе': 'Paused',
             'Приостановить': 'Pause monitoring',
@@ -585,6 +735,7 @@
             renderDeleteState();
             if (logsState) renderLogs();
             updateCheckButtons();
+            renderAccount();
         }
         const pendingChecks = new Set();
         const pendingDeletes = new Set();
@@ -696,6 +847,8 @@
                 try {
                     const res = await fetch('/api/v1/websites', { signal: controller.signal });
                     if (!res.ok) throw new Error('HTTP ' + res.status);
+                    const identity = res.headers && res.headers.get('X-Uptime-Identity');
+                    if (identity) { accountState = JSON.parse(identity); renderAccount(); }
                     const data = await res.json();
                     if (!Array.isArray(data)) throw new Error('Некорректный ответ сервера');
                     observeCheckResults(data);
