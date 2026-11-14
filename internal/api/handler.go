@@ -94,8 +94,8 @@ func decodeWebsite(w http.ResponseWriter, r *http.Request, site *repository.Webs
 	if site.TimeoutSeconds == 0 {
 		site.TimeoutSeconds = 5
 	}
-	if site.IntervalSeconds < 10 || site.IntervalSeconds > 86400 || site.TimeoutSeconds < 1 || site.TimeoutSeconds > 10 {
-		return fmt.Errorf("interval must be 10–86400 seconds and timeout 1–10 seconds")
+	if site.IntervalSeconds < 60 || site.IntervalSeconds > 86400 || site.TimeoutSeconds < 1 || site.TimeoutSeconds > 10 {
+		return fmt.Errorf("interval must be 60–86400 seconds and timeout 1–10 seconds")
 	}
 	return nil
 }
@@ -136,14 +136,19 @@ func (s *Server) handleWebsites(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.repo.CreateWebsite(r.Context(), &req); err != nil {
+			if errors.Is(err, repository.ErrMonitorLimit) {
+				jsonError(w, http.StatusConflict, "Monitor limit reached")
+				return
+			}
 			jsonError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 
 		// Trigger immediate initial check asynchronously
 		initialSite := req
+		ownerContext := context.WithoutCancel(r.Context())
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			ctx, cancel := context.WithTimeout(ownerContext, 12*time.Second)
 			defer cancel()
 			s.engine.CheckAndSave(ctx, &initialSite)
 		}()
@@ -167,6 +172,16 @@ func (s *Server) handleWebsiteByID(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(parts[0])
 	if err != nil || id <= 0 || len(parts) > 2 {
 		jsonError(w, http.StatusBadRequest, "Invalid website ID")
+		return
+	}
+	// Authorize every subresource before reading logs, mutating or checking.
+	site, err := s.repo.GetWebsiteByID(r.Context(), id)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Could not load website")
+		return
+	}
+	if site == nil {
+		jsonError(w, http.StatusNotFound, "Website not found")
 		return
 	}
 
