@@ -1,6 +1,6 @@
 # Uptime Monitor
 
-<p align="center"><b>Know when your websites go down—not just when they stop returning 200 OK.</b><br>Self-hosted HTTP(S) monitoring with content checks, SSL tracking, PostgreSQL history, and private workspaces.</p>
+<p align="center"><b>Know when your websites go down — not just when they stop returning 200 OK.</b><br>Self-hosted HTTP(S) monitoring with content checks, SSL tracking, PostgreSQL history, and private workspaces.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.26.1-00ADD8?logo=go&amp;logoColor=white" alt="Go 1.26.1">
