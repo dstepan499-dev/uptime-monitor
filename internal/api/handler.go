@@ -79,6 +79,14 @@ func decodeWebsite(w http.ResponseWriter, r *http.Request, site *repository.Webs
 		return fmt.Errorf("expected one JSON object")
 	}
 	site.Name, site.URL = strings.TrimSpace(site.Name), strings.TrimSpace(site.URL)
+	site.RequiredKeyword = strings.TrimSpace(site.RequiredKeyword)
+	site.ForbiddenKeyword = strings.TrimSpace(site.ForbiddenKeyword)
+	if len(site.RequiredKeyword) > 512 || len(site.ForbiddenKeyword) > 512 {
+		return fmt.Errorf("content keywords must not exceed 512 bytes")
+	}
+	if site.RequiredKeyword != "" && strings.EqualFold(site.RequiredKeyword, site.ForbiddenKeyword) {
+		return fmt.Errorf("required and forbidden keywords must differ")
+	}
 	if site.Name == "" || len(site.Name) > 255 || site.URL == "" || len(site.URL) > 255 {
 		return fmt.Errorf("name and URL are required and must not exceed 255 bytes")
 	}
@@ -115,15 +123,17 @@ func (s *Server) handleWebsites(w http.ResponseWriter, r *http.Request) {
 
 		type WebsiteWithStats struct {
 			repository.Website
-			Stats *repository.WebsiteStats `json:"stats,omitempty"`
+			Stats      *repository.WebsiteStats `json:"stats,omitempty"`
+			Confirming bool                     `json:"confirming"`
 		}
 
 		result := make([]WebsiteWithStats, 0, len(websites))
 		for _, site := range websites {
 			stats, _ := s.repo.GetWebsiteStats(r.Context(), site.ID)
 			result = append(result, WebsiteWithStats{
-				Website: site,
-				Stats:   stats,
+				Website:    site,
+				Stats:      stats,
+				Confirming: s.engine.IsConfirming(site.ID),
 			})
 		}
 		jsonResponse(w, http.StatusOK, result)
@@ -148,7 +158,7 @@ func (s *Server) handleWebsites(w http.ResponseWriter, r *http.Request) {
 		initialSite := req
 		ownerContext := context.WithoutCancel(r.Context())
 		go func() {
-			ctx, cancel := context.WithTimeout(ownerContext, 12*time.Second)
+			ctx, cancel := context.WithTimeout(ownerContext, 45*time.Second)
 			defer cancel()
 			s.engine.CheckAndSave(ctx, &initialSite)
 		}()
@@ -232,6 +242,7 @@ func (s *Server) handleWebsiteByID(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.engine.ResetNotificationState(id)
 		jsonResponse(w, http.StatusOK, map[string]string{"message": "Website updated"})
 
 	case http.MethodDelete:

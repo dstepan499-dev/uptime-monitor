@@ -304,6 +304,13 @@
                         </div>
                     </div>
                 </div>
+                <div class="mt-4 space-y-3">
+                    <label for="siteRequiredKeyword" class="block text-sm text-gray-300">Обязательный текст (необязательно)</label>
+                    <input id="siteRequiredKeyword" type="text" maxlength="512" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2 text-white">
+                    <label for="siteForbiddenKeyword" class="block text-sm text-gray-300">Запрещённый текст (необязательно)</label>
+                    <input id="siteForbiddenKeyword" type="text" maxlength="512" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2 text-white">
+                    <p class="text-xs text-gray-400">Поиск без учёта регистра в HTML до 2 МиБ. JavaScript не выполняется. При сбое — до двух перепроверок через 5 секунд.</p>
+                </div>
                 <p id="add-error" role="alert" class="hidden mt-4 text-sm text-rose-400"></p>
                 <div class="mt-6 flex justify-end gap-3">
                     <button id="add-cancel" type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg text-gray-400 hover:text-white text-sm disabled:opacity-50">Отмена</button>
@@ -436,6 +443,10 @@
             'Check cancelled while waiting for capacity': 'Проверка отменена при ожидании свободного слота',
         };
         Object.assign(english, {
+            'Обязательный текст (необязательно)': 'Required text (optional)',
+            'Запрещённый текст (необязательно)': 'Forbidden text (optional)',
+            'Поиск без учёта регистра в HTML до 2 МиБ. JavaScript не выполняется. При сбое — до двух перепроверок через 5 секунд.': 'Case-insensitive search in HTML up to 2 MiB. JavaScript is not executed. Failures trigger up to two rechecks, 5 seconds apart.',
+            'Перепроверка': 'Confirming failure', 'Контрольная проверка': 'Confirmation check',
             'Войти': 'Sign in', 'Создать аккаунт': 'Create account', 'Выйти': 'Sign out',
             'Перенести гостевые сайты': 'Import guest websites', 'Пароль': 'Password', 'Продолжить': 'Continue',
             'Пароль: 12–72 байта. Подтверждение email и восстановление пароля пока недоступны.': 'Password: 12–72 bytes. Email verification and password recovery are not available yet.',
@@ -910,7 +921,7 @@
             for (const site of sites) {
                 const checked = typeof site.last_checked_at === 'string' ? Date.parse(site.last_checked_at) : NaN;
                 const previous = observedChecks.get(site.id);
-                const successful = site.is_active && site.last_status_code >= 200 && site.last_status_code < 400;
+                const successful = site.is_active && !site.confirming && (site.last_successful ?? (site.last_status_code >= 200 && site.last_status_code < 400));
                 if (resultsInitialized && observedChecks.has(site.id) && Number.isFinite(checked)
                     && (!Number.isFinite(previous) || checked > previous) && successful && !reduced && !document.hidden) {
                     resultPulses.set(site.id, now);
@@ -974,8 +985,8 @@
                 const active = s.is_active;
                 if (!active) paused++;
                 const checked = Boolean(s.last_checked_at) && Number.isFinite(Date.parse(s.last_checked_at));
-                const isUp = s.last_status_code && s.last_status_code >= 200 && s.last_status_code < 400;
-                if (active && checked) {
+                const isUp = s.last_successful ?? (s.last_status_code && s.last_status_code >= 200 && s.last_status_code < 400);
+                if (active && checked && !s.confirming) {
                     if (isUp) online++;
                     else offline++;
                 }
@@ -987,11 +998,13 @@
                 const pulseElapsed = resultPulseElapsed(s, now);
                 let statusBadge = !active
                     ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-gray-700 text-gray-300"><i aria-hidden="true" class="fa-solid fa-pause"></i> ${t('На паузе')}</span>`
+                    : s.confirming
+                    ? `<span class="text-xs font-semibold text-amber-400">${t('Перепроверка')}</span>`
                     : !checked
                     ? `<span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-gray-700 text-gray-300">${t('Проверок ещё не было')}</span>`
                     : isUp
                     ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"><span aria-hidden="true" class="w-2 h-2 rounded-full bg-emerald-400 online-dot${pulseElapsed === null ? '' : ' online-dot-result'}"${pulseElapsed === null ? '' : ` style="--result-delay: -${pulseElapsed}ms"`}></span> ${s.last_status_code || 'UP'}</span>`
-                    : `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20"><span class="w-2 h-2 rounded-full bg-rose-400"></span> ${s.last_status_code || 'DOWN'}</span>`;
+                    : `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20"><span class="w-2 h-2 rounded-full bg-rose-400"></span> DOWN${s.last_status_code ? ' · HTTP ' + Number(s.last_status_code) : ''}</span>`;
 
                 if (checked || !active) {
                     statusBadge += `<div class="text-xs text-gray-500 mt-1">${escapeHtml(checked ? t('Последняя проверка: {time}', {time: new Date(s.last_checked_at).toLocaleString(locale())}) : t('Проверок ещё не было'))}</div>`;
@@ -1045,7 +1058,7 @@
         }
 
         function renderAddState() {
-            for (const id of ['add-submit', 'add-close', 'add-cancel', 'siteName', 'siteUrl', 'siteInterval', 'siteTimeout']) {
+            for (const id of ['add-submit', 'add-close', 'add-cancel', 'siteName', 'siteUrl', 'siteInterval', 'siteTimeout', 'siteRequiredKeyword', 'siteForbiddenKeyword']) {
                 document.getElementById(id).disabled = addingSite;
             }
             document.getElementById('addSiteForm').setAttribute('aria-busy', String(addingSite));
@@ -1064,6 +1077,8 @@
                 url: document.getElementById('siteUrl').value,
                 interval_seconds: parseInt(document.getElementById('siteInterval').value, 10) || 60,
                 timeout_seconds: parseInt(document.getElementById('siteTimeout').value, 10) || 5,
+                required_keyword: document.getElementById('siteRequiredKeyword').value,
+                forbidden_keyword: document.getElementById('siteForbiddenKeyword').value,
             };
 
             addingSite = true;
@@ -1313,7 +1328,7 @@
                         <td class="py-2.5 px-4 font-bold ${l.is_successful ? 'text-emerald-400' : 'text-rose-400'}">${l.status_code || 'ERR'}</td>
                         <td class="numeric numeric-cell py-2.5 px-4 text-gray-300">${number(l.response_time_ms)} ${t('мс')}</td>
                         <td class="py-2.5 px-4"><span class="${l.is_successful ? 'text-emerald-400' : 'text-rose-400'}">${t(l.is_successful ? 'Успешно' : 'Ошибка')}</span></td>
-                        <td class="py-2.5 px-4 text-gray-400 truncate max-w-xs">${escapeHtml(l.error_message || '-')}</td>
+                        <td class="py-2.5 px-4 text-gray-400 truncate max-w-xs">${l.is_confirmation ? escapeHtml(t('Контрольная проверка')) + ': ' : ''}${escapeHtml(l.error_message || '-')}</td>
                     </tr>
                 `).join('');
         }

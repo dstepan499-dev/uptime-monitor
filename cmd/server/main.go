@@ -121,7 +121,7 @@ func main() {
 		Handler:           api.NewAuth(repo, secureCookies).Handler(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      50 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
