@@ -13,6 +13,12 @@ type Repository struct {
 	db *sql.DB
 }
 
+const websiteColumns = `id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at, required_keyword, forbidden_keyword, last_successful`
+
+func scanWebsite(row interface{ Scan(...any) error }, w *Website) error {
+	return row.Scan(&w.ID, &w.Name, &w.URL, &w.IntervalSeconds, &w.TimeoutSeconds, &w.IsActive, &w.LastStatusCode, &w.LastCheckedAt, &w.CreatedAt, &w.SSLExpiresAt, &w.RequiredKeyword, &w.ForbiddenKeyword, &w.LastSuccessful)
+}
+
 func New(connString string) (*Repository, error) {
 	db, err := sql.Open("pgx", connString)
 	if err != nil {
@@ -56,6 +62,10 @@ func (r *Repository) InitSchema(ctx context.Context) error {
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_check_logs_website_id_checked_at ON check_logs(website_id, checked_at DESC);
+ ALTER TABLE websites ADD COLUMN IF NOT EXISTS required_keyword TEXT NOT NULL DEFAULT '';
+ ALTER TABLE websites ADD COLUMN IF NOT EXISTS forbidden_keyword TEXT NOT NULL DEFAULT '';
+ ALTER TABLE websites ADD COLUMN IF NOT EXISTS last_successful BOOLEAN;
+ ALTER TABLE check_logs ADD COLUMN IF NOT EXISTS is_confirmation BOOLEAN NOT NULL DEFAULT FALSE;
  CREATE INDEX IF NOT EXISTS idx_check_logs_checked_at ON check_logs(checked_at);
 	`
 	_, err := r.db.ExecContext(ctx, schema)
@@ -102,8 +112,8 @@ func (r *Repository) CreateWebsite(ctx context.Context, website *Website) error 
 	if website.IntervalSeconds < 60 {
 		website.IntervalSeconds = 60
 	}
-	query := `INSERT INTO websites (name, url, interval_seconds, timeout_seconds, is_active, owner_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at;`
-	err = tx.QueryRowContext(ctx, query, website.Name, website.URL, website.IntervalSeconds, website.TimeoutSeconds, website.IsActive, id).Scan(&website.ID, &website.CreatedAt)
+	query := `INSERT INTO websites (name, url, interval_seconds, timeout_seconds, is_active, owner_id, required_keyword, forbidden_keyword) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at;`
+	err = tx.QueryRowContext(ctx, query, website.Name, website.URL, website.IntervalSeconds, website.TimeoutSeconds, website.IsActive, id, website.RequiredKeyword, website.ForbiddenKeyword).Scan(&website.ID, &website.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("failed to create website: %w", err)
 	}
@@ -112,7 +122,7 @@ func (r *Repository) CreateWebsite(ctx context.Context, website *Website) error 
 }
 
 func (r *Repository) GetAllWebsites(ctx context.Context) ([]Website, error) {
-	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE owner_id=$1 ORDER BY id ASC;`
+	query := `SELECT ` + websiteColumns + ` FROM websites WHERE owner_id=$1 ORDER BY id ASC;`
 	rows, err := r.db.QueryContext(ctx, query, ownerID(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("failed to query websites: %w", err)
@@ -122,7 +132,7 @@ func (r *Repository) GetAllWebsites(ctx context.Context) ([]Website, error) {
 	var websites []Website
 	for rows.Next() {
 		var w Website
-		if err := rows.Scan(&w.ID, &w.Name, &w.URL, &w.IntervalSeconds, &w.TimeoutSeconds, &w.IsActive, &w.LastStatusCode, &w.LastCheckedAt, &w.CreatedAt, &w.SSLExpiresAt); err != nil {
+		if err := scanWebsite(rows, &w); err != nil {
 			return nil, fmt.Errorf("failed to scan website: %w", err)
 		}
 		websites = append(websites, w)
@@ -131,10 +141,10 @@ func (r *Repository) GetAllWebsites(ctx context.Context) ([]Website, error) {
 }
 
 func (r *Repository) GetWebsiteByID(ctx context.Context, id int) (*Website, error) {
-	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE id = $1 AND ($2 OR owner_id=$3) AND EXISTS(SELECT 1 FROM owners o WHERE o.id=websites.owner_id AND (o.expires_at IS NULL OR o.expires_at>now()));`
+	query := `SELECT ` + websiteColumns + ` FROM websites WHERE id = $1 AND ($2 OR owner_id=$3) AND EXISTS(SELECT 1 FROM owners o WHERE o.id=websites.owner_id AND (o.expires_at IS NULL OR o.expires_at>now()));`
 	var w Website
 	internal, owner := scope(ctx)
-	err := r.db.QueryRowContext(ctx, query, id, internal, owner).Scan(&w.ID, &w.Name, &w.URL, &w.IntervalSeconds, &w.TimeoutSeconds, &w.IsActive, &w.LastStatusCode, &w.LastCheckedAt, &w.CreatedAt, &w.SSLExpiresAt)
+	err := scanWebsite(r.db.QueryRowContext(ctx, query, id, internal, owner), &w)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -146,7 +156,7 @@ func (r *Repository) GetWebsiteByID(ctx context.Context, id int) (*Website, erro
 }
 
 func (r *Repository) GetActiveWebsites(ctx context.Context) ([]Website, error) {
-	query := `SELECT id, name, url, interval_seconds, timeout_seconds, is_active, last_status_code, last_checked_at, created_at, ssl_expires_at FROM websites WHERE is_active AND EXISTS(SELECT 1 FROM owners o WHERE o.id=websites.owner_id AND (o.expires_at IS NULL OR o.expires_at>now()));`
+	query := `SELECT ` + websiteColumns + ` FROM websites WHERE is_active AND EXISTS(SELECT 1 FROM owners o WHERE o.id=websites.owner_id AND (o.expires_at IS NULL OR o.expires_at>now()));`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query active websittes: %w", err)
@@ -156,7 +166,7 @@ func (r *Repository) GetActiveWebsites(ctx context.Context) ([]Website, error) {
 	var websites []Website
 	for rows.Next() {
 		var w Website
-		if err := rows.Scan(&w.ID, &w.Name, &w.URL, &w.IntervalSeconds, &w.TimeoutSeconds, &w.IsActive, &w.LastStatusCode, &w.LastCheckedAt, &w.CreatedAt, &w.SSLExpiresAt); err != nil {
+		if err := scanWebsite(rows, &w); err != nil {
 			return nil, fmt.Errorf("failed to scan: %w", err)
 		}
 
@@ -170,8 +180,8 @@ func (r *Repository) GetActiveWebsites(ctx context.Context) ([]Website, error) {
 }
 
 func (r *Repository) SaveCheckLogs(ctx context.Context, log *CheckLog) error {
-	query := `INSERT INTO check_logs (website_id, status_code, response_time_ms, is_successful, error_message) VALUES ($1, $2, $3, $4, $5)`
-	_, err := r.db.ExecContext(ctx, query, log.WebsiteID, log.StatusCode, log.ResponseTimeMS, log.IsSuccessful, log.ErrorMessage)
+	query := `INSERT INTO check_logs (website_id, status_code, response_time_ms, is_successful, error_message, is_confirmation) VALUES ($1, $2, $3, $4, $5, $6)`
+	_, err := r.db.ExecContext(ctx, query, log.WebsiteID, log.StatusCode, log.ResponseTimeMS, log.IsSuccessful, log.ErrorMessage, log.IsConfirmation)
 	if err != nil {
 		return fmt.Errorf("failed to save logs: %w", err)
 	}
@@ -181,7 +191,8 @@ func (r *Repository) SaveCheckLogs(ctx context.Context, log *CheckLog) error {
 
 func (r *Repository) UpdateWebsiteStatus(ctx context.Context, websiteID int, statusCode *int, sslExpiresAt *time.Time) error {
 	query := `UPDATE websites 
-	SET last_status_code = $1, ssl_expires_at = $2, last_checked_at = CURRENT_TIMESTAMP
+	SET last_status_code = $1, ssl_expires_at = $2, last_checked_at = CURRENT_TIMESTAMP,
+	last_successful = (SELECT is_successful FROM check_logs WHERE website_id=$3 ORDER BY checked_at DESC, id DESC LIMIT 1)
 	WHERE id = $3`
 	_, err := r.db.ExecContext(ctx, query, statusCode, sslExpiresAt, websiteID)
 	if err != nil {
@@ -192,8 +203,8 @@ func (r *Repository) UpdateWebsiteStatus(ctx context.Context, websiteID int, sta
 }
 
 func (r *Repository) UpdateWebsite(ctx context.Context, w *Website) error {
-	query := `UPDATE websites SET name = $1, url = $2, interval_seconds = $3, timeout_seconds = $4, is_active = $5 WHERE id = $6 AND owner_id=$7;`
-	res, err := r.db.ExecContext(ctx, query, w.Name, w.URL, w.IntervalSeconds, w.TimeoutSeconds, w.IsActive, w.ID, ownerID(ctx))
+	query := `UPDATE websites SET name = $1, url = $2, interval_seconds = $3, timeout_seconds = $4, is_active = $5, required_keyword=$8, forbidden_keyword=$9 WHERE id = $6 AND owner_id=$7;`
+	res, err := r.db.ExecContext(ctx, query, w.Name, w.URL, w.IntervalSeconds, w.TimeoutSeconds, w.IsActive, w.ID, ownerID(ctx), w.RequiredKeyword, w.ForbiddenKeyword)
 	if err != nil {
 		return fmt.Errorf("failed to update website: %w", err)
 	}
@@ -237,7 +248,7 @@ func (r *Repository) GetCheckLogs(ctx context.Context, websiteID int, limit int)
 	if limit <= 0 {
 		limit = 50
 	}
-	query := `SELECT id, website_id, status_code, response_time_ms, is_successful, error_message, checked_at 
+	query := `SELECT id, website_id, status_code, response_time_ms, is_successful, error_message, checked_at, is_confirmation
 	          FROM check_logs WHERE website_id = $1 AND EXISTS(SELECT 1 FROM websites WHERE id=$1 AND owner_id=$3) ORDER BY checked_at DESC LIMIT $2;`
 	rows, err := r.db.QueryContext(ctx, query, websiteID, limit, ownerID(ctx))
 	if err != nil {
@@ -248,7 +259,7 @@ func (r *Repository) GetCheckLogs(ctx context.Context, websiteID int, limit int)
 	var logs []CheckLog
 	for rows.Next() {
 		var l CheckLog
-		if err := rows.Scan(&l.ID, &l.WebsiteID, &l.StatusCode, &l.ResponseTimeMS, &l.IsSuccessful, &l.ErrorMessage, &l.CheckedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.WebsiteID, &l.StatusCode, &l.ResponseTimeMS, &l.IsSuccessful, &l.ErrorMessage, &l.CheckedAt, &l.IsConfirmation); err != nil {
 			return nil, fmt.Errorf("failed to scan check log: %w", err)
 		}
 		logs = append(logs, l)
@@ -263,7 +274,7 @@ func (r *Repository) GetWebsiteStats(ctx context.Context, websiteID int) (*Websi
 		COUNT(CASE WHEN is_successful THEN TRUE END) as successful_checks,
 		COALESCE(AVG(response_time_ms), 0) as avg_response_ms
 	FROM check_logs 
-	WHERE website_id = $1 AND EXISTS(SELECT 1 FROM websites WHERE id=$1 AND owner_id=$2);
+	WHERE website_id = $1 AND NOT is_confirmation AND EXISTS(SELECT 1 FROM websites WHERE id=$1 AND owner_id=$2);
 	`
 	var stats WebsiteStats
 	stats.WebsiteID = websiteID

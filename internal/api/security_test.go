@@ -61,6 +61,9 @@ func TestDecodeWebsite(t *testing.T) {
 		valid      bool
 	}{
 		{"valid", `{"name":"Example","url":"https://example.com"}`, true},
+		{"content", `{"name":"Example","url":"https://example.com","required_keyword":"Каталог","forbidden_keyword":"Database error"}`, true},
+		{"conflicting content", `{"name":"Example","url":"https://example.com","required_keyword":"OK","forbidden_keyword":"ok"}`, false},
+		{"long content", `{"name":"Example","url":"https://example.com","required_keyword":"` + strings.Repeat("x", 513) + `"}`, false},
 		{"local", `{"name":"Example","url":"http://127.0.0.1"}`, false},
 		{"scheme", `{"name":"Example","url":"file:///tmp/test"}`, false},
 		{"timeout", `{"name":"Example","url":"https://example.com","timeout_seconds":11}`, false},

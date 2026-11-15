@@ -56,9 +56,12 @@ func TestIdentityPostgres(t *testing.T) {
 	if sites, err := r.GetAllWebsites(ca); err != nil || len(sites) != 0 {
 		t.Fatal("legacy data exposed", err)
 	}
-	w := &Website{Name: "private", URL: "https://example.com", IntervalSeconds: 60, TimeoutSeconds: 5}
+	w := &Website{Name: "private", URL: "https://example.com", IntervalSeconds: 60, TimeoutSeconds: 5, RequiredKeyword: "Catalog", ForbiddenKeyword: "Database error"}
 	if err = r.CreateWebsite(ca, w); err != nil {
 		t.Fatal(err)
+	}
+	if site, err := r.GetWebsiteByID(ca, w.ID); err != nil || site == nil || site.RequiredKeyword != w.RequiredKeyword || site.ForbiddenKeyword != w.ForbiddenKeyword {
+		t.Fatal("content settings did not round trip", err)
 	}
 	for n := 0; n < 2; n++ {
 		if err = r.CreateWebsite(ca, &Website{Name: "extra", URL: w.URL}); err != nil {
@@ -82,6 +85,19 @@ func TestIdentityPostgres(t *testing.T) {
 	}
 	if err = r.SaveCheckLogs(ctx, &CheckLog{WebsiteID: w.ID, IsSuccessful: true, CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
+	}
+	if err = r.SaveCheckLogs(ctx, &CheckLog{WebsiteID: w.ID, IsSuccessful: false, IsConfirmation: true}); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err := r.GetWebsiteStats(ca, w.ID); err != nil || stats.TotalChecks != 1 || stats.SuccessfulChecks != 1 {
+		t.Fatal("confirmation must not affect uptime", err)
+	}
+	code := 200
+	if err = r.UpdateWebsiteStatus(ctx, w.ID, &code, nil); err != nil {
+		t.Fatal(err)
+	}
+	if site, err := r.GetWebsiteByID(ca, w.ID); err != nil || site == nil || site.LastSuccessful == nil || *site.LastSuccessful {
+		t.Fatal("HTTP 200 failure outcome was not persisted", err)
 	}
 	if logs, err := r.GetCheckLogs(cb, w.ID, 50); err != nil || len(logs) != 0 {
 		t.Fatal("foreign history", err)

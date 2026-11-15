@@ -552,6 +552,34 @@ function createPage(language, saved, blockedStorage = false) {
     await loadPulseSites([checkedSite('2026-06-01T00:06:00Z')]);
     assert.match(pulses.element('websites-tbody').innerHTML, /online-dot-result/, 'first result for previously pending site pulses');
     assert.match(styles, /\.online-dot-result::after \{ display: none; \}/);
+    const contentPage = createPage('en-US', null);
+    contentPage.run(`renderWebsites([{id: 1, name: 'Broken content', url: 'https://example.com', is_active: true,
+        last_checked_at: '2026-06-01T00:00:00Z', last_status_code: 200, last_successful: false}])`);
+    assert.equal(contentPage.element('online-sites').innerText, '0');
+    assert.equal(contentPage.element('offline-sites').innerText, '1');
+    assert.match(contentPage.element('websites-tbody').innerHTML, /DOWN · HTTP 200/);
+    contentPage.run(`lastSites = [{id: 1, name: 'Suspected failure', url: 'https://example.com', is_active: true,
+        last_checked_at: '2026-06-01T00:00:00Z', last_status_code: 200, last_successful: true, confirming: true}]; setLanguage('en')`);
+    assert.match(contentPage.element('websites-tbody').innerHTML, /Confirming failure/);
+    assert.equal(contentPage.element('online-sites').innerText, '0');
+    assert.equal(contentPage.element('offline-sites').innerText, '0');
+    contentPage.run("setLanguage('ru')");
+    assert.match(contentPage.element('websites-tbody').innerHTML, /Перепроверка/);
+    contentPage.run(`logsState = {name: 'Content', error: false, logs: [{checked_at: '2026-06-01T00:00:00Z',
+        status_code: 200, is_successful: false, is_confirmation: true, response_time_ms: 10, error_message: '<unsafe>'}]}; renderLogs()`);
+    assert.match(contentPage.element('logs-tbody').innerHTML, /Контрольная проверка/);
+    assert.match(contentPage.element('logs-tbody').innerHTML, /&lt;unsafe&gt;/);
+    contentPage.element('siteRequiredKeyword').value = 'Каталог';
+    contentPage.element('siteForbiddenKeyword').value = 'Database error';
+    const contentSubmit = contentPage.run('submitNewSite({preventDefault() {}})');
+    const contentBody = JSON.parse(contentPage.requests.at(-1).options.body);
+    assert.equal(contentBody.required_keyword, 'Каталог');
+    assert.equal(contentBody.forbidden_keyword, 'Database error');
+    assert.equal(contentPage.element('siteRequiredKeyword').disabled, true);
+    contentPage.requests.at(-1).resolve({ok: false, status: 400});
+    await contentSubmit;
+    assert.equal(contentPage.element('siteRequiredKeyword').disabled, false);
+    assert.equal(contentPage.element('siteForbiddenKeyword').value, 'Database error');
     const chart = createPage('en-US', null);
     chart.run(`logsState = {name: 'Chart', error: false, logs: [
         {checked_at: '2026-06-01T00:03:00Z', is_successful: true, status_code: 200, response_time_ms: 100},

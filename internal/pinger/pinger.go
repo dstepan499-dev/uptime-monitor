@@ -3,9 +3,11 @@ package pinger
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +42,9 @@ type Engine struct {
 	stopOnce     sync.Once
 	notifyMu     sync.Mutex
 	notifyEpoch  map[int]uint64
+	confirming   sync.Map
+	probe        func(context.Context, *repository.Website) (int, int, *time.Time, error)
+	retryDelay   time.Duration
 }
 
 func NewEngine(repo Repository, notif *notifier.Notifier) *Engine {
@@ -49,6 +54,8 @@ func NewEngine(repo Repository, notif *notifier.Notifier) *Engine {
 		stopChan:    make(chan struct{}),
 		checkSlots:  make(chan struct{}, 10),
 		notifyEpoch: make(map[int]uint64),
+		probe:       PingWebsite,
+		retryDelay:  5 * time.Second,
 	}
 }
 
@@ -82,6 +89,11 @@ func (e *Engine) Start(ctx context.Context, checkInterval time.Duration) {
 
 func (e *Engine) Stop() {
 	e.stopOnce.Do(func() { close(e.stopChan) })
+}
+
+func (e *Engine) IsConfirming(id int) bool {
+	_, ok := e.confirming.Load(id)
+	return ok
 }
 
 // ResetNotificationState establishes a fresh baseline after a monitoring change.
@@ -178,7 +190,7 @@ func (e *Engine) checkAndSave(ctx context.Context, w *repository.Website) *Check
 	e.notifyMu.Lock()
 	epoch := e.notifyEpoch[w.ID]
 	e.notifyMu.Unlock()
-	statusCode, responseMS, sslExpiry, pingErr := PingWebsite(ctx, w)
+	statusCode, responseMS, sslExpiry, pingErr := e.probe(ctx, w)
 
 	isSuccessful := pingErr == nil && statusCode >= 200 && statusCode < 400
 	var sc *int
@@ -203,6 +215,53 @@ func (e *Engine) checkAndSave(ctx context.Context, w *repository.Website) *Check
 
 	if err := e.repo.SaveCheckLogs(ctx, &logEntry); err != nil {
 		log.Printf("[Pinger] Failed to save check log for website %d (%s): %v", w.ID, w.Name, err)
+	}
+
+	if !isSuccessful && w.IsActive && ctx.Err() == nil {
+		e.confirming.Store(w.ID, struct{}{})
+		defer e.confirming.Delete(w.ID)
+		for attempt := 0; attempt < 2; attempt++ {
+			timer := time.NewTimer(e.retryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return &CheckResult{WebsiteID: w.ID, ErrorMessage: errMsg}
+			case <-e.stopChan:
+				timer.Stop()
+				return &CheckResult{WebsiteID: w.ID, ErrorMessage: errMsg}
+			case <-timer.C:
+			}
+			e.notifyMu.Lock()
+			changed := epoch != e.notifyEpoch[w.ID]
+			e.notifyMu.Unlock()
+			if changed {
+				return &CheckResult{WebsiteID: w.ID, ErrorMessage: errMsg}
+			}
+			statusCode, responseMS, sslExpiry, pingErr = e.probe(ctx, w)
+			if ctx.Err() != nil {
+				return &CheckResult{WebsiteID: w.ID, ErrorMessage: errMsg}
+			}
+			isSuccessful = pingErr == nil && statusCode >= 200 && statusCode < 400
+			sc, errMsg = nil, nil
+			if statusCode > 0 {
+				code := statusCode
+				sc = &code
+			}
+			if pingErr != nil {
+				message := pingErr.Error()
+				errMsg = &message
+			}
+			confirmation := repository.CheckLog{WebsiteID: w.ID, StatusCode: sc, ResponseTimeMS: responseMS, IsSuccessful: isSuccessful, ErrorMessage: errMsg, CheckedAt: time.Now(), IsConfirmation: true}
+			if err := e.repo.SaveCheckLogs(ctx, &confirmation); err != nil {
+				log.Printf("[Pinger] Failed to save confirmation for %d: %v", w.ID, err)
+			}
+			if isSuccessful {
+				break
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return &CheckResult{WebsiteID: w.ID, ErrorMessage: errMsg}
 	}
 
 	if err := e.repo.UpdateWebsiteStatus(ctx, w.ID, sc, sslExpiry); err != nil {
@@ -313,5 +372,23 @@ func pingWebsite(ctx context.Context, w *repository.Website, transport http.Roun
 		sslExpiry = &expiry
 	}
 
+	if resp.StatusCode >= 200 && resp.StatusCode < 400 && (w.RequiredKeyword != "" || w.ForbiddenKeyword != "") {
+		const maxBody = 2 << 20
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+		responseTimeMS = int(time.Since(start).Milliseconds())
+		if err != nil {
+			return resp.StatusCode, responseTimeMS, sslExpiry, fmt.Errorf("failed to read content: %w", err)
+		}
+		if len(body) > maxBody {
+			return resp.StatusCode, responseTimeMS, sslExpiry, fmt.Errorf("content exceeds 2 MiB limit")
+		}
+		content := strings.ToLower(string(body))
+		if w.ForbiddenKeyword != "" && strings.Contains(content, strings.ToLower(w.ForbiddenKeyword)) {
+			return resp.StatusCode, responseTimeMS, sslExpiry, fmt.Errorf("forbidden text found: %q", w.ForbiddenKeyword)
+		}
+		if w.RequiredKeyword != "" && !strings.Contains(content, strings.ToLower(w.RequiredKeyword)) {
+			return resp.StatusCode, responseTimeMS, sslExpiry, fmt.Errorf("required text not found: %q", w.RequiredKeyword)
+		}
+	}
 	return resp.StatusCode, responseTimeMS, sslExpiry, nil
 }

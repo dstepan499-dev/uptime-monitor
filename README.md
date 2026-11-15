@@ -89,6 +89,18 @@ SSL expiry uses exact time thresholds: green above 30 days, yellow from 7 throug
 
 Action buttons have localized tooltips on hover and keyboard focus. Account buttons share hover, focus and press effects. A short Online pulse indicates a newly received successful result for a previously displayed monitor; initial loading and language changes do not restart it. Reduced-motion preferences disable motion effects. Native modal dialogs contain focus, block background interaction and scrolling, support Escape when not submitting, and restore focus on close. History, Add website, Create account and Sign in also close when both press and release occur outside their panel; dragging a text selection outside does not close them. Form dialogs cannot close while submitting. Use a modern browser supporting the HTML `dialog` element.
 
+## Content checks and failure confirmation
+
+The Add website form supports optional **Required text** and **Forbidden text** fields (`required_keyword` / `forbidden_keyword` in the create/update API). Each field accepts up to 512 UTF-8 bytes. Matching is a case-insensitive literal substring search in the returned HTML, not a regular expression or a rendered DOM. Both conditions must hold, in addition to an HTTP status from 200 through 399. Identical required and forbidden strings are rejected. JavaScript is not executed: a broken client-rendered React application may still pass. Prefer stable text or a dedicated readiness endpoint.
+
+When content checks are enabled, reading the response body is covered by the website timeout and limited to 2 MiB after HTTP decompression. Larger bodies and read failures are unsuccessful checks, even if the required string appeared earlier. Content mismatch preserves the actual HTTP code (including 200) and records the reason in history. The dashboard uses the check outcome rather than the HTTP code alone.
+
+For active monitors, an unsuccessful check triggers up to two confirmation requests, each after a 5-second pause from the preceding request's completion. The first successful confirmation stops the sequence. While waiting, the dashboard displays **Confirming failure** instead of counting the site as Online or Offline. Confirmation requests share the same per-site claim and ten-worker capacity as scheduled/manual checks. At the maximum 10-second request timeout, a sequence can take about 40 seconds, excluding time waiting for capacity. A reverse proxy must allow these longer manual check responses.
+
+The original failed measurement remains in history and contributes to uptime; confirmation requests are marked separately and excluded from both uptime and average response statistics. The displayed final state uses the last completed result. Paused monitors can still be checked manually, but do not run confirmation sequences. Pausing or updating a monitor invalidates pending notification state; cancellation stops waiting for further retries. Schema upgrades are applied idempotently at startup; the matching standalone migration is `migrations/000004_content_checks.up.sql`.
+
+Existing notification transitions receive only the final confirmed outcome, not intermediate failures. Telegram remains disabled in this multi-user version. Recovery is currently accepted after one successful check; incident persistence across restarts and multiple-success recovery confirmation are not implemented.
+
 ## Private VPS deployment
 
 A small Ubuntu/Debian VPS with 2 vCPU, 2–4 GB RAM and 30–40 GB SSD is a reasonable starting point for a few monitors; actual capacity depends on workload and history size. Checks run from the VPS network, not the administrator's computer.
