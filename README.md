@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Go-1.26.1-00ADD8?logo=go&amp;logoColor=white" alt="Go 1.26.1">
   <img src="https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&amp;logoColor=white" alt="Docker ready">
   <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&amp;logoColor=white" alt="PostgreSQL 16">
-  <img src="https://img.shields.io/badge/License-not_specified-lightgrey" alt="License not specified">
+  <img src="https://img.shields.io/badge/License-MIT-brightgreen" alt="MIT License">
 </p>
 
 <p align="center"><img src="docs/images/dashboard.png" alt="Uptime Monitor Dashboard" width="850"></p>
